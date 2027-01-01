@@ -1,0 +1,35 @@
+Admit the start candidates of the level-0 search into the results only if
+they pass the filter.
+
+hybrid_search_from_candidates() first moves its start candidates (the entry
+point found by the greedy descent through the upper levels) into the result
+heap, checking only the optional IDSelector of the search parameters, which
+the filtered search does not set. Every other candidate is admitted only if
+it passes the filter. So the entry point was returned whether or not it
+matched the query's condition, and took one of the k places.
+
+With this patch, at level 0 a start candidate enters the result heap only if
+it passes the filter. It is still marked visited and stays in the candidate
+heap, so the search starts from it as before. The calls for the upper levels
+(upper_beam > 1, whose "results" are the next level's start candidates) are
+unchanged.
+
+diff --git a/faiss/impl/ACORN.cpp b/faiss/impl/ACORN.cpp
+index 55c2a2e..edde877 100644
+--- a/faiss/impl/ACORN.cpp
++++ b/faiss/impl/ACORN.cpp
+@@ -1270,7 +1270,13 @@ int hybrid_search_from_candidates(
+         idx_t v1 = candidates.ids[i];
+         float d = candidates.dis[i];
+         FAISS_ASSERT(v1 >= 0);
+-        if (!sel || sel->is_member(v1)) {
++        // bfct-bench patch: at level 0 (the results), a start candidate
++        // enters the result heap only if it passes the filter, as every
++        // other candidate does. Upstream admitted it unchecked, so the entry
++        // point of the search could be returned without matching. It stays a
++        // candidate either way, so the search still starts from it. The
++        // upper levels (upper_beam > 1) are unchanged.
++        if ((level > 0 || filter_map(v1)) && (!sel || sel->is_member(v1))) {
+             if (nres < k) {
+                 faiss::maxheap_push(++nres, D, I, d, v1);
+             } else if (d < D[0]) {

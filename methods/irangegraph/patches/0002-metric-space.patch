@@ -1,0 +1,68 @@
+Take the metric of the distance space as an argument.
+
+iRangeGraph_Build and iRangeGraph_Search each make their own L2Space, so the
+index can only be L2. Both get an argument inner_product (default false) that
+makes hnswlib's InnerProductSpace instead. Every distance goes through the
+space's function and the graph code only compares distances, so nothing else
+depends on the metric. With the default, the code is that of the L2 index.
+
+diff --git a/include/construction.h b/include/construction.h
+index c700615..f8c8c78 100644
+--- a/include/construction.h
++++ b/include/construction.h
+@@ -26,7 +26,8 @@ namespace iRangeGraph
+         size_t M;
+         size_t ef_construction;
+ 
+-        hnswlib::L2Space *space;
++        // bfct-bench patch: the space of the metric; upstream fixed L2Space.
++        hnswlib::SpaceInterface<float> *space;
+         hnswlib::DISTFUNC<dist_t> fstdistfunc_;
+         void *dist_func_param_{nullptr};
+         std::vector<size_t> visitedpool;
+@@ -35,9 +36,10 @@ namespace iRangeGraph
+ 
+         std::queue<int> threadidpool;
+ 
+-        iRangeGraph_Build(DataLoader *store, int M_out = 32, int ef_c = 400) : storage(store), M(M_out), ef_construction(ef_c)
++        iRangeGraph_Build(DataLoader *store, int M_out = 32, int ef_c = 400, bool inner_product = false) : storage(store), M(M_out), ef_construction(ef_c)
+         {
+-            space = new hnswlib::L2Space(storage->Dim);
++            space = inner_product ? static_cast<hnswlib::SpaceInterface<float> *>(new hnswlib::InnerProductSpace(storage->Dim))
++                                  : new hnswlib::L2Space(storage->Dim);
+             fstdistfunc_ = space->get_dist_func();
+             dist_func_param_ = space->get_dist_func_param();
+             tree = new SegmentTree(storage->data_nb);
+diff --git a/include/iRG_search.h b/include/iRG_search.h
+index a92aadc..49f0761 100644
+--- a/include/iRG_search.h
++++ b/include/iRG_search.h
+@@ -30,7 +30,8 @@ namespace iRangeGraph
+ 
+         char *data_memory_{nullptr};
+ 
+-        hnswlib::L2Space *space;
++        // bfct-bench patch: the space of the metric; upstream fixed L2Space.
++        hnswlib::SpaceInterface<float> *space;
+         hnswlib::DISTFUNC<dist_t> fstdistfunc_;
+         void *dist_func_param_{nullptr};
+ 
+@@ -39,7 +40,7 @@ namespace iRangeGraph
+ 
+         int prefetch_lines{0};
+ 
+-        iRangeGraph_Search(std::string vectorfilename, std::string edgefilename, DataLoader *store, int M) : storage(store)
++        iRangeGraph_Search(std::string vectorfilename, std::string edgefilename, DataLoader *store, int M, bool inner_product = false) : storage(store)
+         {
+             std::ifstream vectorfile(vectorfilename, std::ios::in | std::ios::binary);
+             if (!vectorfile.is_open())
+@@ -54,7 +55,8 @@ namespace iRangeGraph
+             tree = new SegmentTree(max_elements_);
+             tree->BuildTree(tree->root);
+ 
+-            space = new hnswlib::L2Space(dim_);
++            space = inner_product ? static_cast<hnswlib::SpaceInterface<float> *>(new hnswlib::InnerProductSpace(dim_))
++                                  : new hnswlib::L2Space(dim_);
+             fstdistfunc_ = space->get_dist_func();
+             dist_func_param_ = space->get_dist_func_param();
+             M_out = M;

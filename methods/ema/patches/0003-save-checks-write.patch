@@ -1,0 +1,23 @@
+Fail when saveIndex() cannot write the index.
+
+saveIndex() checks neither that its file opened nor that the writes and the
+final flush succeeded: a path it cannot open, or a full disk, leaves no file
+or a short one and returns as if the index were saved. The benchmark then
+records the file as a saved index, and a later run fails to load it, or loads
+a truncated one.
+
+With this patch, saveIndex(location, with_vectors) (which the one-argument
+saveIndex() calls) throws std::runtime_error when the file does not open, or
+when the stream has failed once it is closed. The bytes written are unchanged.
+
+edit hnswlib/hnswlib/hnswalg.h
+@@ -8075,0 +8076,3 @@
++        // bfct-bench patch: fail rather than leave a missing or short file.
++        if (!output.is_open())
++            throw std::runtime_error("Cannot open file for writing: " + location);
+@@ -8180,0 +8184,2 @@
++        // bfct-bench patch: close() flushes the buffer; a failed write or
++        // flush (a full disk) sets failbit.
+@@ -8181,0 +8187,2 @@
++        if (!output)
++            throw std::runtime_error("Failed to write the index to " + location);

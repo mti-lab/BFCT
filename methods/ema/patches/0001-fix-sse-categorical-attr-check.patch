@@ -1,0 +1,51 @@
+Fix the SIMD label check of EMA's exact predicate check.
+
+categorical_attr_check (USE_SSE, which hnswlib.h defines on every x86-64
+build, including AVX-512 builds) returned `mask & expected == expected`,
+which C++ parses as `mask & 1`: only the first int of the label bit set
+(labels 0-31) was checked, so a predicate on a label >= 32 passed every
+point. Its AVX2 branch (more than 4 ints) checked a single byte of the mask.
+Both loaded 16 / 32 bytes regardless of the length.
+
+The function is rewritten with SIMD as upstream intended: blocks of 8 ints
+with AVX2 and a masked load for the rest, or blocks of 4 ints with SSE and a
+scalar tail. It reads no int past the length.
+
+edit hnswlib/hnswlib/hnswalg.h
+@@ -1587,0 +1588,8 @@
++    // bfct-bench patch: the upstream SSE version returned
++    // `mask & expected == expected`, which parses as `mask & 1`, so only the
++    // first int of the label bit set (labels 0-31) was checked and a predicate
++    // on a label >= 32 passed every point; its AVX2 branch checked one byte of
++    // the mask only. It also loaded 16 / 32 bytes whatever `len` was. This
++    // version checks all `len` ints and reads none past them: whole blocks of
++    // 8 ints, then the rest with a masked load (lanes past `len` load as 0 and
++    // always match). Without AVX2 it uses blocks of 4 ints and a scalar tail.
+@@ -1589,18 +1597,7 @@
++        int i = 0;
++    #ifdef __AVX2__
++        for (; i + 8 <= len; i += 8) {
++            __m256i a = _mm256_loadu_si256((const __m256i*)(attr + i));
++            __m256i p = _mm256_loadu_si256((const __m256i*)(predicate + i));
++            __m256i cmp = _mm256_cmpeq_epi32(_mm256_and_si256(a, p), p);
++            if (_mm256_movemask_ps(_mm256_castsi256_ps(cmp)) != 0xFF) return false;
+@@ -1608,2 +1605,17 @@
++        if (i < len) {
++            const __m256i lane = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
++            __m256i m = _mm256_cmpgt_epi32(_mm256_set1_epi32(len - i), lane);
++            __m256i a = _mm256_maskload_epi32(attr + i, m);
++            __m256i p = _mm256_maskload_epi32(predicate + i, m);
++            __m256i cmp = _mm256_cmpeq_epi32(_mm256_and_si256(a, p), p);
++            return _mm256_movemask_ps(_mm256_castsi256_ps(cmp)) == 0xFF;
++        }
++        return true;
++    #else
++        for (; i + 4 <= len; i += 4) {
++            __m128i a = _mm_loadu_si128((const __m128i*)(attr + i));
++            __m128i p = _mm_loadu_si128((const __m128i*)(predicate + i));
++            __m128i cmp = _mm_cmpeq_epi32(_mm_and_si128(a, p), p);
++            if (_mm_movemask_ps(_mm_castsi128_ps(cmp)) != 0xF) return false;
++        }
++        for (; i < len; ++i) {
+@@ -1612,0 +1625 @@
++    #endif

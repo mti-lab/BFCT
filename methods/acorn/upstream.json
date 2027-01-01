@@ -1,0 +1,12 @@
+{
+  "url": "https://github.com/stanford-futuredata/ACORN",
+  "commit": "c259f11cdbec880671658eaa0d8747e2cc9de79d",
+  "tree": "5e866eca5658a4b3a8b8ea44364b88f8e47b37e9",
+  "patched_tree": "7ecf8579c69b802b03385d0fac71919ad135f216",
+  "license": "MIT",
+  "patches": [
+    "patches/0001-fix-graph-construction-overflow.patch",
+    "patches/0002-filter-callback.patch",
+    "patches/0003-entry-point-passes-filter.patch"
+  ]
+}

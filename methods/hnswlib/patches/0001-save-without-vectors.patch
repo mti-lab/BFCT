@@ -1,0 +1,99 @@
+Save and load an index without its vectors.
+
+saveIndex() writes the whole layer-0 block, and each layer-0 element holds
+the vector between its links and its label. The benchmark has the vectors in
+the dataset's base file, so a saved index need not hold them (for 10M vectors
+of 128 dimensions they are 5 GB per index).
+
+saveIndex() gets an overload and loadIndex() an argument `with_vectors`
+(true is upstream's format; the one-argument saveIndex(), which overrides
+AlgorithmInterface, keeps it). With false, each element is written and read
+without its data_size_ bytes at offsetData_; loadIndex() leaves them zero,
+and the caller writes the vectors through getDataByInternalId() before using
+the index. loadIndex() reads no vector, so nothing depends on them before.
+The file does not record the choice; the caller must load a file as it saved
+it.
+
+diff --git a/hnswlib/hnswalg.h b/hnswlib/hnswalg.h
+index f516df5..088227c 100644
+--- a/hnswlib/hnswalg.h
++++ b/hnswlib/hnswalg.h
+@@ -682,7 +682,13 @@ class HierarchicalNSW : public AlgorithmInterface<dist_t> {
+         return size;
+     }
+ 
+-    void saveIndex(const std::string &location) {
++    // bfct-bench patch: with `with_vectors` false, each layer-0 element is
++    // written without its vector (data_size_ bytes at offsetData_). The file
++    // does not record this: it must be loaded with with_vectors false too,
++    // and the caller then writes the vectors (getDataByInternalId).
++    void saveIndex(const std::string &location) { saveIndex(location, true); }
++
++    void saveIndex(const std::string &location, bool with_vectors) {
+         std::ofstream output(location, std::ios::binary);
+ 
+         writeBinaryPOD(output, offsetLevel0_);
+@@ -700,7 +706,17 @@ class HierarchicalNSW : public AlgorithmInterface<dist_t> {
+         writeBinaryPOD(output, mult_);
+         writeBinaryPOD(output, ef_construction_);
+ 
+-        output.write(data_level0_memory_, cur_element_count * size_data_per_element_);
++        if (with_vectors) {
++            output.write(data_level0_memory_, cur_element_count * size_data_per_element_);
++        } else {
++            // bfct-bench patch: the element without [offsetData_, offsetData_ + data_size_).
++            const size_t tail = size_data_per_element_ - offsetData_ - data_size_;
++            for (size_t i = 0; i < cur_element_count; i++) {
++                const char *elem = data_level0_memory_ + i * size_data_per_element_;
++                output.write(elem, offsetData_);
++                output.write(elem + offsetData_ + data_size_, tail);
++            }
++        }
+ 
+         for (size_t i = 0; i < cur_element_count; i++) {
+             unsigned int linkListSize = element_levels_[i] > 0 ? size_links_per_element_ * element_levels_[i] : 0;
+@@ -712,7 +728,10 @@ class HierarchicalNSW : public AlgorithmInterface<dist_t> {
+     }
+ 
+ 
+-    void loadIndex(const std::string &location, SpaceInterface<dist_t> *s, size_t max_elements_i = 0) {
++    // bfct-bench patch: `with_vectors` false reads a file saved so; the vectors
++    // are left zero for the caller to write before any search or update.
++    void loadIndex(const std::string &location, SpaceInterface<dist_t> *s, size_t max_elements_i = 0,
++                   bool with_vectors = true) {
+         std::ifstream input(location, std::ios::binary);
+ 
+         if (!input.is_open())
+@@ -750,8 +769,11 @@ class HierarchicalNSW : public AlgorithmInterface<dist_t> {
+ 
+         auto pos = input.tellg();
+ 
++        // bfct-bench patch: the bytes of one layer-0 element in the file.
++        const size_t saved_element_size = with_vectors ? size_data_per_element_ : size_data_per_element_ - data_size_;
++
+         /// Optional - check if index is ok:
+-        input.seekg(cur_element_count * size_data_per_element_, input.cur);
++        input.seekg(cur_element_count * saved_element_size, input.cur);
+         for (size_t i = 0; i < cur_element_count; i++) {
+             if (input.tellg() < 0 || input.tellg() >= total_filesize) {
+                 throw std::runtime_error("Index seems to be corrupted or unsupported");
+@@ -776,7 +798,18 @@ class HierarchicalNSW : public AlgorithmInterface<dist_t> {
+         data_level0_memory_ = (char *) malloc(max_elements * size_data_per_element_);
+         if (data_level0_memory_ == nullptr)
+             throw std::runtime_error("Not enough memory: loadIndex failed to allocate level0");
+-        input.read(data_level0_memory_, cur_element_count * size_data_per_element_);
++        if (with_vectors) {
++            input.read(data_level0_memory_, cur_element_count * size_data_per_element_);
++        } else {
++            // bfct-bench patch: elements saved without their vectors.
++            const size_t tail = size_data_per_element_ - offsetData_ - data_size_;
++            for (size_t i = 0; i < cur_element_count; i++) {
++                char *elem = data_level0_memory_ + i * size_data_per_element_;
++                input.read(elem, offsetData_);
++                memset(elem + offsetData_, 0, data_size_);
++                input.read(elem + offsetData_ + data_size_, tail);
++            }
++        }
+ 
+         size_links_per_element_ = maxM_ * sizeof(tableint) + sizeof(linklistsizeint);
+ 

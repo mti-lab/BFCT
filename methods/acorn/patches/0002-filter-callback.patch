@@ -1,0 +1,330 @@
+Add a hybrid search whose filter is evaluated on each ID during the search.
+
+Upstream's hybrid search takes the filter as a byte map (one byte per ID per
+query, non-zero = passes), which the caller fills before the search. This
+patch adds overloads of IndexACORN::search and ACORN::hybrid_search that take
+an IDSelector instead: filter.is_member(id) is called where the byte map was
+read, so the condition is evaluated during the graph search, only on the IDs
+the search visits.
+
+- The search code is shared by both overloads: hybrid_search_from_candidates,
+  hybrid_greedy_update_nearest, ACORN::hybrid_search and IndexACORN::search
+  become templates on the filter (ByteMapFilter reads the byte map,
+  SelectorFilter calls the IDSelector). The byte-map overloads keep their
+  signatures.
+- The filter is evaluated at most once per neighbour visit. Upstream read
+  filter_map[v] twice for one neighbour (to count it and to visit it), and in
+  the greedy search of the upper levels filter_map[nearest] for every
+  neighbour. The results are those of upstream; only the number of filter
+  evaluations falls.
+
+The graph construction is unchanged.
+
+diff --git a/faiss/IndexACORN.cpp b/faiss/IndexACORN.cpp
+index 336a42a..9c48410 100644
+--- a/faiss/IndexACORN.cpp
++++ b/faiss/IndexACORN.cpp
+@@ -298,6 +298,43 @@ void IndexACORN::search(
+             idx_t* labels,
+             char* filter_id_map,
+             const SearchParameters* params_in) const {
++    hybrid_search_impl(
++            n, x, k, distances, labels, params_in,
++            [&](idx_t i, DistanceComputer& dis, idx_t* idxi, float* simi, VisitedTable& vt,
++                const SearchParametersACORN* params) {
++                char* filters = filter_id_map + i * ntotal;
++                return acorn.hybrid_search(dis, k, idxi, simi, vt, filters, params);
++            });
++}
++
++// The same search with the filter evaluated on each ID during the search,
++// shared by the n queries.
++void IndexACORN::search(
++            idx_t n,
++            const float* x,
++            idx_t k,
++            float* distances,
++            idx_t* labels,
++            const IDSelector& filter,
++            const SearchParameters* params_in) const {
++    hybrid_search_impl(
++            n, x, k, distances, labels, params_in,
++            [&](idx_t, DistanceComputer& dis, idx_t* idxi, float* simi, VisitedTable& vt,
++                const SearchParametersACORN* params) {
++                return acorn.hybrid_search(dis, k, idxi, simi, vt, filter, params);
++            });
++}
++
++// The body of both hybrid search overloads: search_one(i, ...) searches query i.
++template <class SearchOne>
++void IndexACORN::hybrid_search_impl(
++            idx_t n,
++            const float* x,
++            idx_t k,
++            float* distances,
++            idx_t* labels,
++            const SearchParameters* params_in,
++            const SearchOne& search_one) const {
+     FAISS_THROW_IF_NOT(k > 0);
+     FAISS_THROW_IF_NOT_MSG(
+             storage,
+@@ -330,11 +367,10 @@ void IndexACORN::search(
+             for (idx_t i = i0; i < i1; i++) {
+                 idx_t* idxi = labels + i * k;
+                 float* simi = distances + i * k;
+-                char* filters = filter_id_map + i * ntotal;
+                 dis->set_query(x + i * d);
+ 
+                 maxheap_heapify(k, simi, idxi);
+-                ACORNStats stats = acorn.hybrid_search(*dis, k, idxi, simi, vt, filters, params); //TODO edit to hybrid search
++                ACORNStats stats = search_one(i, *dis, idxi, simi, vt, params); //TODO edit to hybrid search
+ 
+                 // ACORNStats stats = acorn.hybrid_search(*dis, k, idxi, simi, vt, filters[i], op, regex, params); //TODO edit to hybrid search
+                 n1 += stats.n1;
+diff --git a/faiss/IndexACORN.h b/faiss/IndexACORN.h
+index b542e79..d4005ec 100644
+--- a/faiss/IndexACORN.h
++++ b/faiss/IndexACORN.h
+@@ -76,6 +76,18 @@ struct IndexACORN : Index {
+             char* filter_id_map,
+             const SearchParameters* params = nullptr) const;
+ 
++    // search for metadata, with the filter evaluated on each ID during the
++    // search: filter.is_member(id) replaces filter_id_map[id] (the same filter
++    // for all n queries)
++    void search(
++            idx_t n,
++            const float* x,
++            idx_t k,
++            float* distances,
++            idx_t* labels,
++            const IDSelector& filter,
++            const SearchParameters* params = nullptr) const;
++
+     void reconstruct(idx_t key, float* recons) const override;
+ 
+     void reset() override;
+@@ -86,6 +98,17 @@ struct IndexACORN : Index {
+     void printStats(bool print_edge_list=false, bool print_filtered_edge_lists=false, int filter=-1, Operation op=EQUAL);
+ 
+     private:
++        // the body of both search overloads for metadata (IndexACORN.cpp)
++        template <class SearchOne>
++        void hybrid_search_impl(
++                idx_t n,
++                const float* x,
++                idx_t k,
++                float* distances,
++                idx_t* labels,
++                const SearchParameters* params_in,
++                const SearchOne& search_one) const;
++
+         const int debugFlag = 0;
+ 
+         void debugTime() {
+diff --git a/faiss/impl/ACORN.cpp b/faiss/impl/ACORN.cpp
+index 493774d..55c2a2e 100644
+--- a/faiss/impl/ACORN.cpp
++++ b/faiss/impl/ACORN.cpp
+@@ -858,11 +858,32 @@ void greedy_update_nearest(
+ }
+ 
+ 
++/// The filter of a hybrid search, as a callable on an ID: the byte map of
++/// upstream (one byte per ID, non-zero = passes) or an IDSelector evaluated
++/// on each ID. The search code is the same for both.
++struct ByteMapFilter {
++    const char* map;
++    bool operator()(idx_t id) const {
++        return map[id] != 0;
++    }
++};
++
++struct SelectorFilter {
++    const IDSelector* sel;
++    bool operator()(idx_t id) const {
++        return sel->is_member(id);
++    }
++};
++
+ /// for hybrid search only
++/// The filter is evaluated at most once per neighbour visit: upstream read
++/// filter_map[v] several times for one visit and filter_map[nearest] for
++/// every neighbour; the result is the same.
++template <class Filter>
+ int hybrid_greedy_update_nearest(
+         const ACORN& hnsw,
+         DistanceComputer& qdis,
+-        char* filter_map,
++        const Filter& filter_map,
+         // int filter,
+         // Operation op,
+         // std::string regex,
+@@ -872,6 +893,15 @@ int hybrid_greedy_update_nearest(
+     debug("%s\n", "reached"); 
+     // printf("hybrid_greedy_update_nearest called with parameters: filter: %d, op: %d, regex: %s, level: %d\n", filter, op, regex.c_str(), level);
+     int ndis = 0;
++    // Whether `nearest` passes the filter: -1 = not evaluated yet. `nearest`
++    // only changes to a neighbour that passes.
++    int nearest_passes = -1;
++    auto nearest_fails = [&]() {
++        if (nearest_passes < 0) {
++            nearest_passes = filter_map(nearest) ? 1 : 0;
++        }
++        return nearest_passes == 0;
++    };
+     for (;;) {
+         int num_found = 0;
+         storage_idx_t prev_nearest = nearest;
+@@ -899,7 +929,8 @@ int hybrid_greedy_update_nearest(
+ 
+             // filter
+             // printf("---at first filter: op: %d, metadata: %s, regex: %s, check_regex result: %d\n", op, hnsw.metadata_strings[v].c_str(), regex.c_str(), CHECK_REGEX(hnsw.metadata_strings[v], regex));
+-            if (filter_map[v]) {
++            const bool v_passes = filter_map(v);
++            if (v_passes) {
+                 num_found = num_found + 1;
+             } else {
+                 // not filter & gamma > 1
+@@ -912,13 +943,14 @@ int hybrid_greedy_update_nearest(
+         
+             
+             // check if filter pass
+-            if (filter_map[v]) {
++            if (v_passes) {
+     
+                 float dis = qdis(v);
+                 ndis += 1;
+-                if (dis < d_nearest || !filter_map[nearest]) {
++                if (dis < d_nearest || nearest_fails()) {
+                 
+                     nearest = v;
++                    nearest_passes = 1;
+                     d_nearest = dis;
+                     // debug_search("----------------new nearest: %d, d_nearest: %f\n", nearest, d_nearest);
+                 }
+@@ -943,14 +975,15 @@ int hybrid_greedy_update_nearest(
+ 
+ 
+                     // check filter pass
+-                    if (filter_map[v2]) {
++                    if (filter_map(v2)) {
+                         num_found = num_found + 1;
+                         float dis2 = qdis(v2);
+                         ndis += 1;
+                         // debug_search("------------found: %d, metadata: %d distance to v: %f\n", v2, metadata2, dis2);
+           
+-                        if (dis2 < d_nearest || !filter_map[nearest]) {
++                        if (dis2 < d_nearest || nearest_fails()) {
+                             nearest = v2;
++                            nearest_passes = 1;
+                             d_nearest = dis2;
+                             // debug_search("----------------new nearest: %d, d_nearest: %f\n", nearest, d_nearest);
+                         }
+@@ -1202,10 +1235,13 @@ int search_from_candidates(
+ }
+ 
+ // has a filter arg for hybrid search, this only gets called on level 0
++// The filter is evaluated once per neighbour visit (upstream read
++// filter_map[v1] twice); the result is the same.
++template <class Filter>
+ int hybrid_search_from_candidates(
+         const ACORN& hnsw,
+         DistanceComputer& qdis,
+-        char* filter_map,
++        const Filter& filter_map,
+         // int filter,
+         // Operation op,
+         // std::string regex,
+@@ -1297,7 +1333,8 @@ int hybrid_search_from_candidates(
+             // if (debugSearchFlag) {
+             //     neighbors_checked.push_back(std::make_pair(v1, metadata)); // for debugging
+             // }
+-            if (filter_map[v1]) {
++            const bool v1_passes = filter_map(v1);
++            if (v1_passes) {
+                num_found = num_found + 1; // increment num found
+             }
+             
+@@ -1307,7 +1344,7 @@ int hybrid_search_from_candidates(
+ 
+ 
+             // filter
+-            if (filter_map[v1]) {
++            if (v1_passes) {
+                 vt.set(v1);
+                 num_new = num_new + 1; // increment num new
+                 ndis++;
+@@ -1354,7 +1391,7 @@ int hybrid_search_from_candidates(
+                     }
+ 
+                     // if (metadata2 == filter) {
+-                    if (filter_map[v2]) {
++                    if (filter_map(v2)) {
+                         num_found = num_found + 1; // increment num found
+                     } else {
+                         continue;
+@@ -1527,6 +1564,29 @@ ACORNStats ACORN::hybrid_search(
+         // Operation op,
+         // std::string regex,
+         const SearchParametersACORN* params) const {
++    return hybrid_search_impl(qdis, k, I, D, vt, ByteMapFilter{filter_map}, params);
++}
++
++ACORNStats ACORN::hybrid_search(
++        DistanceComputer& qdis,
++        int k,
++        idx_t* I,
++        float* D,
++        VisitedTable& vt,
++        const IDSelector& filter,
++        const SearchParametersACORN* params) const {
++    return hybrid_search_impl(qdis, k, I, D, vt, SelectorFilter{&filter}, params);
++}
++
++template <class Filter>
++ACORNStats ACORN::hybrid_search_impl(
++        DistanceComputer& qdis,
++        int k,
++        idx_t* I,
++        float* D,
++        VisitedTable& vt,
++        const Filter& filter_map,
++        const SearchParametersACORN* params) const {
+     debug("%s\n", "reached");
+     // debug_search("Hybrid Search, params -- k: %d, filter: %d\n", k, filter);
+     ACORNStats stats;
+diff --git a/faiss/impl/ACORN.h b/faiss/impl/ACORN.h
+index 0faf51a..9a71799 100644
+--- a/faiss/impl/ACORN.h
++++ b/faiss/impl/ACORN.h
+@@ -249,6 +249,29 @@ struct ACORN {
+             // std::string regex,
+             const SearchParametersACORN* params = nullptr) const;
+ 
++    /// Hybrid search whose filter is evaluated on each ID during the search:
++    /// `filter.is_member(id)` replaces the byte map's filter_map[id].
++    ACORNStats hybrid_search(
++            DistanceComputer& qdis,
++            int k,
++            idx_t* I,
++            float* D,
++            VisitedTable& vt,
++            const IDSelector& filter,
++            const SearchParametersACORN* params = nullptr) const;
++
++    /// The body of both hybrid_search overloads (ACORN.cpp); Filter is a
++    /// callable that tells whether an ID passes.
++    template <class Filter>
++    ACORNStats hybrid_search_impl(
++            DistanceComputer& qdis,
++            int k,
++            idx_t* I,
++            float* D,
++            VisitedTable& vt,
++            const Filter& filter,
++            const SearchParametersACORN* params) const;
++
+     /**************************************************************
+     **************************************************************/
+  

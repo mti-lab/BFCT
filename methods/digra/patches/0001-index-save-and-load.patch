@@ -1,0 +1,413 @@
+Add saving and loading of a RangeHNSW index.
+
+Adds RangeHNSW::save / load (format version 1, magic DIGRAIDX), a
+constructor that loads an index from a path, a destructor that frees the
+index (clear), and disables copying. Arrays are allocated with malloc
+instead of new, so that one deallocation path (free) serves both a built and
+a loaded index. Upstream has no way to save an index.
+
+edit TreeHNSW.hpp
+@@ -3,0 +4,9 @@
++#include <array>
++#include <cstdint>
++#include <cstdlib>
++#include <cstring>
++#include <cmath>
++#include <fstream>
++#include <queue>
++#include <stdexcept>
++#include <string>
+@@ -20,0 +30,3 @@
++    RangeHNSW(const RangeHNSW&) = delete;
++    RangeHNSW& operator=(const RangeHNSW&) = delete;
++
+@@ -37 +49,2 @@
++        visited_array = (unsigned int*) malloc(maxEleNum * sizeof(unsigned int));
++        memset(visited_array, 0, maxEleNum * sizeof(unsigned int));
+@@ -46,5 +59,5 @@
++        keyList_ = (int*) malloc(maxEleNum * sizeof(int));
++        valueList_ = (int*) malloc(maxEleNum * sizeof(int));
++        vecData_ = (char*) malloc(maxEleNum * dim * sizeof(float));
++        isDeleted = (bool*) malloc(maxEleNum * sizeof(bool));
++        memset(isDeleted,0,maxEleNum * sizeof(bool));
+@@ -77,0 +91,231 @@
++    explicit RangeHNSW(const std::string& index_path): space(1) {
++        load(index_path);
++    }
++
++    ~RangeHNSW() {
++        clear();
++    }
++
++    void save(const std::string& index_path) const {
++        std::ofstream out(index_path, std::ios::binary);
++        if (!out.is_open()) {
++            throw std::runtime_error("failed to open index path for write: " + index_path);
++        }
++
++        const char magic[8] = {'D', 'I', 'G', 'R', 'A', 'I', 'D', 'X'};
++        out.write(magic, sizeof(magic));
++        writeScalar<uint32_t>(out, 1U);  // format version
++        writeScalar<uint32_t>(out, static_cast<uint32_t>(dim));
++        writeScalar<uint64_t>(out, static_cast<uint64_t>(eleCount));
++        writeScalar<uint64_t>(out, static_cast<uint64_t>(maxNum));
++        writeScalar<uint32_t>(out, static_cast<uint32_t>(M));
++        writeScalar<uint32_t>(out, static_cast<uint32_t>(ef_construction));
++        writeScalar<uint32_t>(out, static_cast<uint32_t>(maxLayer));
++        writeScalar<uint32_t>(out, static_cast<uint32_t>(skipLayer));
++        writeScalar<uint64_t>(out, static_cast<uint64_t>(sizeLinkList));
++
++        const uint64_t active_count = static_cast<uint64_t>(eleCount);
++        writeScalar<uint64_t>(out, active_count);
++        out.write(reinterpret_cast<const char*>(keyList_), static_cast<std::streamsize>(active_count * sizeof(int)));
++        out.write(reinterpret_cast<const char*>(valueList_), static_cast<std::streamsize>(active_count * sizeof(int)));
++        out.write(reinterpret_cast<const char*>(vecData_), static_cast<std::streamsize>(active_count * static_cast<uint64_t>(dim) * sizeof(float)));
++
++        std::vector<uint8_t> deleted(active_count, 0);
++        for (size_t i = 0; i < static_cast<size_t>(active_count); ++i) {
++            deleted[i] = isDeleted[i] ? 1 : 0;
++        }
++        out.write(reinterpret_cast<const char*>(deleted.data()), static_cast<std::streamsize>(deleted.size()));
++
++        writeScalar<uint64_t>(out, static_cast<uint64_t>(sortedArray.size()));
++        if (!sortedArray.empty()) {
++            out.write(
++                reinterpret_cast<const char*>(sortedArray.data()),
++                static_cast<std::streamsize>(sortedArray.size() * sizeof(int)));
++        }
++
++        for (size_t i = 0; i < static_cast<size_t>(active_count); ++i) {
++            out.write(linklist[i], static_cast<std::streamsize>((maxLayer + 1) * sizeLinkList));
++        }
++
++        std::vector<node*> nodes;
++        std::unordered_map<node*, int64_t> node_ids;
++        collectTreeNodes(nodes, node_ids);
++        writeScalar<uint64_t>(out, static_cast<uint64_t>(nodes.size()));
++        writeScalar<int64_t>(out, root == nullptr ? -1 : 0);
++        for (node* nd : nodes) {
++            writeScalar<int32_t>(out, static_cast<int32_t>(nd->entryPoint));
++            writeScalar<int32_t>(out, static_cast<int32_t>(nd->keynum));
++            writeScalar<int32_t>(out, static_cast<int32_t>(nd->layer));
++            for (int i = 0; i < BTREE_M; ++i) {
++                writeScalar<int32_t>(out, static_cast<int32_t>(nd->key[i]));
++            }
++            for (int i = 0; i < BTREE_M + 1; ++i) {
++                int64_t child_id = -1;
++                if (nd->child[i] != nullptr) {
++                    auto it = node_ids.find(nd->child[i]);
++                    if (it == node_ids.end()) {
++                        throw std::runtime_error("tree serialization failed: dangling child pointer");
++                    }
++                    child_id = it->second;
++                }
++                writeScalar<int64_t>(out, child_id);
++            }
++        }
++
++        if (!out.good()) {
++            throw std::runtime_error("failed to serialize DIGRA index to: " + index_path);
++        }
++    }
++
++    void load(const std::string& index_path) {
++        clear();
++
++        std::ifstream in(index_path, std::ios::binary);
++        if (!in.is_open()) {
++            throw std::runtime_error("failed to open index path for read: " + index_path);
++        }
++
++        char magic[8] = {};
++        in.read(magic, sizeof(magic));
++        const char expected_magic[8] = {'D', 'I', 'G', 'R', 'A', 'I', 'D', 'X'};
++        if (std::memcmp(magic, expected_magic, sizeof(magic)) != 0) {
++            throw std::runtime_error("invalid DIGRA index magic");
++        }
++
++        const uint32_t version = readScalar<uint32_t>(in);
++        if (version != 1U) {
++            throw std::runtime_error("unsupported DIGRA index version");
++        }
++
++        dim = static_cast<int>(readScalar<uint32_t>(in));
++        eleCount = static_cast<size_t>(readScalar<uint64_t>(in));
++        maxNum = static_cast<size_t>(readScalar<uint64_t>(in));
++        M = static_cast<int>(readScalar<uint32_t>(in));
++        ef_construction = static_cast<int>(readScalar<uint32_t>(in));
++        maxLayer = static_cast<int>(readScalar<uint32_t>(in));
++        skipLayer = static_cast<int>(readScalar<uint32_t>(in));
++        sizeLinkList = static_cast<size_t>(readScalar<uint64_t>(in));
++
++        const uint64_t active_count_u64 = readScalar<uint64_t>(in);
++        if (active_count_u64 != static_cast<uint64_t>(eleCount)) {
++            throw std::runtime_error("corrupted DIGRA index: active count mismatch");
++        }
++        const size_t active_count = static_cast<size_t>(active_count_u64);
++
++        if (maxNum < eleCount) {
++            maxNum = eleCount;
++        }
++
++        space = hnswlib::L2Space(dim);
++        data_size_ = space.get_data_size();
++        fstdistfunc_ = space.get_dist_func();
++        dist_func_param_ = space.get_dist_func_param();
++
++        keyList_ = (int*) malloc(maxNum * sizeof(int));
++        valueList_ = (int*) malloc(maxNum * sizeof(int));
++        vecData_ = (char*) malloc(maxNum * dim * sizeof(float));
++        isDeleted = (bool*) malloc(maxNum * sizeof(bool));
++        visited_array = (unsigned int*) malloc(maxNum * sizeof(unsigned int));
++        if (keyList_ == nullptr || valueList_ == nullptr || vecData_ == nullptr ||
++            isDeleted == nullptr || visited_array == nullptr) {
++            throw std::runtime_error("failed to allocate memory while loading DIGRA index");
++        }
++
++        std::memset(keyList_, 0, maxNum * sizeof(int));
++        std::memset(valueList_, 0, maxNum * sizeof(int));
++        std::memset(vecData_, 0, maxNum * dim * sizeof(float));
++        std::memset(isDeleted, 0, maxNum * sizeof(bool));
++        std::memset(visited_array, 0, maxNum * sizeof(unsigned int));
++
++        in.read(reinterpret_cast<char*>(keyList_), static_cast<std::streamsize>(active_count * sizeof(int)));
++        in.read(reinterpret_cast<char*>(valueList_), static_cast<std::streamsize>(active_count * sizeof(int)));
++        in.read(reinterpret_cast<char*>(vecData_), static_cast<std::streamsize>(active_count * static_cast<size_t>(dim) * sizeof(float)));
++
++        std::vector<uint8_t> deleted(active_count, 0);
++        in.read(reinterpret_cast<char*>(deleted.data()), static_cast<std::streamsize>(deleted.size()));
++        for (size_t i = 0; i < active_count; ++i) {
++            isDeleted[i] = deleted[i] != 0;
++        }
++
++        const uint64_t sorted_size_u64 = readScalar<uint64_t>(in);
++        sortedArray.assign(static_cast<size_t>(sorted_size_u64), 0);
++        if (!sortedArray.empty()) {
++            in.read(
++                reinterpret_cast<char*>(sortedArray.data()),
++                static_cast<std::streamsize>(sortedArray.size() * sizeof(int)));
++        }
++        if (sortedArray.empty()) {
++            sortedArray.resize(eleCount);
++            for (size_t i = 0; i < eleCount; ++i) {
++                sortedArray[i] = static_cast<int>(i);
++            }
++            sort(sortedArray.begin(), sortedArray.end(), [this](int a, int b) { return this->cmp(a, b); });
++        }
++
++        linklist.assign(maxNum, nullptr);
++        for (size_t i = 0; i < active_count; ++i) {
++            linklist[i] = (char*) malloc((maxLayer + 1) * sizeLinkList);
++            if (linklist[i] == nullptr) {
++                throw std::runtime_error("failed to allocate linklist while loading DIGRA index");
++            }
++            in.read(linklist[i], static_cast<std::streamsize>((maxLayer + 1) * sizeLinkList));
++        }
++
++        key2Id.clear();
++        for (size_t i = 0; i < eleCount; ++i) {
++            key2Id[keyList_[i]] = static_cast<int>(i);
++        }
++
++        const uint64_t node_count = readScalar<uint64_t>(in);
++        const int64_t root_id = readScalar<int64_t>(in);
++        std::vector<std::array<int64_t, BTREE_M + 1>> child_ids(node_count);
++        std::vector<node*> nodes(node_count, nullptr);
++        for (size_t i = 0; i < node_count; ++i) {
++            node* nd = new node();
++            nd->entryPoint = static_cast<int>(readScalar<int32_t>(in));
++            nd->keynum = static_cast<int>(readScalar<int32_t>(in));
++            nd->layer = static_cast<short int>(readScalar<int32_t>(in));
++            for (int j = 0; j < BTREE_M; ++j) {
++                nd->key[j] = static_cast<int>(readScalar<int32_t>(in));
++            }
++            for (int j = 0; j < BTREE_M + 1; ++j) {
++                child_ids[i][j] = readScalar<int64_t>(in);
++            }
++            nodes[i] = nd;
++        }
++        for (size_t i = 0; i < node_count; ++i) {
++            for (int j = 0; j < BTREE_M + 1; ++j) {
++                const int64_t child_id = child_ids[i][j];
++                if (child_id < 0) {
++                    continue;
++                }
++                if (child_id >= static_cast<int64_t>(node_count)) {
++                    throw std::runtime_error("corrupted DIGRA index: invalid child id");
++                }
++                nodes[i]->child[j] = nodes[static_cast<size_t>(child_id)];
++            }
++        }
++        root = nullptr;
++        if (root_id >= 0) {
++            if (root_id >= static_cast<int64_t>(node_count)) {
++                throw std::runtime_error("corrupted DIGRA index: invalid root id");
++            }
++            root = nodes[static_cast<size_t>(root_id)];
++        }
++
++        searchLayer.assign(maxNum, 0);
++        tag = 0;
++        numEdges = 0;
++        mult_ = 1.0 / log(1.0 * M);
++        revSize_ = 1.0 / mult_;
++        std::random_device rd;
++        eng = std::mt19937(rd());
++
++        if (!in.good()) {
++            throw std::runtime_error("failed to deserialize DIGRA index from: " + index_path);
++        }
++    }
++
++    int getDim() const { return dim; }
++    size_t getCount() const { return eleCount; }
++
+@@ -165 +409,2 @@
++        visited_array = (unsigned int*) realloc(visited_array, maxEleNum * sizeof(unsigned int));
++        memset(visited_array, 0, maxEleNum * sizeof(unsigned int));
+@@ -178 +423 @@
++        memset(isDeleted,0,maxEleNum * sizeof(bool));
+@@ -195,0 +441,2 @@
++        maxNum = static_cast<size_t>(maxEleNum);
++        searchLayer.resize(maxNum);
+@@ -200,2 +447,3 @@
++    size_t maxNum = 0;
++    size_t eleCount = 0;
++    size_t sizeLinkList = 0;
+@@ -205,3 +453,3 @@
++        int key[BTREE_M] = {0};
++        struct node* child[BTREE_M + 1] = {nullptr};
++        short int layer = 0; //layer in tree
+@@ -209 +457 @@
++        node() = default;
+@@ -212,0 +461,113 @@
++    template <typename T>
++    static void writeScalar(std::ofstream& out, T value) {
++        out.write(reinterpret_cast<const char*>(&value), sizeof(T));
++    }
++
++    template <typename T>
++    static T readScalar(std::ifstream& in) {
++        T value{};
++        in.read(reinterpret_cast<char*>(&value), sizeof(T));
++        if (!in.good()) {
++            throw std::runtime_error("failed to read DIGRA index");
++        }
++        return value;
++    }
++
++    void collectTreeNodes(
++        std::vector<node*>& nodes,
++        std::unordered_map<node*, int64_t>& node_ids) const {
++        nodes.clear();
++        node_ids.clear();
++        if (root == nullptr) {
++            return;
++        }
++        std::queue<node*> q;
++        q.push(root);
++        node_ids[root] = 0;
++        while (!q.empty()) {
++            node* cur = q.front();
++            q.pop();
++            const int64_t cur_id = node_ids[cur];
++            if (cur_id == static_cast<int64_t>(nodes.size())) {
++                nodes.push_back(cur);
++            }
++            for (int i = 0; i < BTREE_M + 1; ++i) {
++                node* child = cur->child[i];
++                if (child == nullptr) {
++                    continue;
++                }
++                if (node_ids.find(child) != node_ids.end()) {
++                    continue;
++                }
++                node_ids[child] = static_cast<int64_t>(node_ids.size());
++                q.push(child);
++            }
++        }
++    }
++
++    void clearTree() {
++        if (root == nullptr) {
++            return;
++        }
++        std::vector<node*> stack;
++        stack.push_back(root);
++        root = nullptr;
++        std::unordered_map<node*, bool> seen;
++        while (!stack.empty()) {
++            node* cur = stack.back();
++            stack.pop_back();
++            if (cur == nullptr) {
++                continue;
++            }
++            if (seen.find(cur) != seen.end()) {
++                continue;
++            }
++            seen[cur] = true;
++            for (int i = 0; i < BTREE_M + 1; ++i) {
++                if (cur->child[i] != nullptr) {
++                    stack.push_back(cur->child[i]);
++                }
++            }
++            delete cur;
++        }
++    }
++
++    void clear() {
++        clearTree();
++        for (char* ptr : linklist) {
++            if (ptr != nullptr) {
++                free(ptr);
++            }
++        }
++        linklist.clear();
++        searchLayer.clear();
++        sortedArray.clear();
++        key2Id.clear();
++
++        if (vecData_ != nullptr) {
++            free(vecData_);
++            vecData_ = nullptr;
++        }
++        if (keyList_ != nullptr) {
++            free(keyList_);
++            keyList_ = nullptr;
++        }
++        if (valueList_ != nullptr) {
++            free(valueList_);
++            valueList_ = nullptr;
++        }
++        if (isDeleted != nullptr) {
++            free(isDeleted);
++            isDeleted = nullptr;
++        }
++        if (visited_array != nullptr) {
++            free(visited_array);
++            visited_array = nullptr;
++        }
++
++        maxNum = 0;
++        eleCount = 0;
++        sizeLinkList = 0;
++        tag = 0;
++    }
++
+@@ -233,7 +594,7 @@
++    node* root = nullptr;
++    char* vecData_ = nullptr;
++    int* keyList_ = nullptr;
++    int* valueList_ = nullptr;
++    bool* isDeleted = nullptr;
++    int threshold = 0;
++    int M = 0, M0 = 0;
+@@ -241,2 +602,2 @@
++    int ef_construction = 0;
++    int dim = 0;
+@@ -247 +608 @@
++    float alpha = 0.0f;
+@@ -250 +611 @@
++    int maxLayer = 0;
+@@ -255 +616 @@
++    unsigned int *visited_array = nullptr;

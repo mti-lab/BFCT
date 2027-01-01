@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bfct-bench"
+version = "0.0.0"
+description = "Reproducible benchmark for filtered approximate nearest neighbor search"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "matplotlib>=3.8",
+    "numpy>=1.26",
+    "pyyaml>=6.0",
+]
+
+[project.scripts]
+bfct-bench = "bfct_bench.pipeline:main"
+
+[dependency-groups]
+dev = ["pytest>=8.0", "ruff>=0.5.0"]
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+norecursedirs = ["BFCT/faiss", "third_party", "runners/build*", "work", ".venv"]
+
+[tool.ruff]
+src = ["src", "tests"]
+extend-exclude = ["BFCT/faiss", "third_party", "runners/build*"]

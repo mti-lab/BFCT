@@ -1,0 +1,59 @@
+Save and load an index without its vectors.
+
+saveIndex() writes the whole layer-0 block, and each layer-0 element holds
+the vector between its Edge Markers and its label. The benchmark has the
+vectors in the dataset's base file, so a saved index need not hold them
+(for 10M vectors of 128 dimensions they are 5 GB per index).
+
+saveIndex() gets an overload and loadIndex() an argument `with_vectors`
+(true is upstream's format; the one-argument saveIndex(), which overrides
+AlgorithmInterface, keeps it). With false, each element is written and
+read without its data_size_ bytes at offsetData_; loadIndex() leaves them
+zero, and the
+caller writes the vectors through getDataByInternalId() before using the
+index. loadIndex() reads no vector, so nothing depends on them before. The
+file does not record the choice; the caller must load a file as it saved
+it. A legacy layout, which loadIndex() migrates by moving the vectors, is
+refused without vectors.
+
+edit hnswlib/hnswlib/hnswalg.h
+@@ -8066 +8066,7 @@
++    // bfct-bench patch: with `with_vectors` false, each layer-0 element is
++    // written without its vector (data_size_ bytes at offsetData_). The file
++    // does not record this: it must be loaded with with_vectors false too,
++    // and the caller then writes the vectors (getDataByInternalId).
++    void saveIndex(const std::string &location) { saveIndex(location, true); }
++
++    void saveIndex(const std::string &location, bool with_vectors) {
+@@ -8155 +8161,11 @@
++        if (with_vectors) {
++            output.write(data_level0_memory_, cur_element_count * size_data_per_element_);
++        } else {
++            // bfct-bench patch: the element without [offsetData_, offsetData_ + data_size_).
++            const size_t tail = size_data_per_element_ - offsetData_ - data_size_;
++            for (size_t i = 0; i < cur_element_count; i++) {
++                const char *elem = data_level0_memory_ + i * size_data_per_element_;
++                output.write(elem, offsetData_);
++                output.write(elem + offsetData_ + data_size_, tail);
++            }
++        }
+@@ -8169 +8185,4 @@
++    // bfct-bench patch: `with_vectors` false reads a file saved so; the vectors
++    // are left zero for the caller to write before any search or update.
++    void loadIndex(const std::string &location, SpaceInterface<dist_t> *s, size_t max_elements_i = 0, bool dynamic = false,
++                   bool with_vectors = true) {
+@@ -8328,0 +8348,2 @@
++        if (!with_vectors && need_layout_migration)  // bfct-bench patch
++            throw std::runtime_error("an index without vectors must have the current layout");
+@@ -8369 +8390,11 @@
++        if (with_vectors) {
++            input.read(data_level0_memory_, cur_element_count * size_data_per_element_);
++        } else {
++            // bfct-bench patch: elements saved without their vectors.
++            const size_t tail = size_data_per_element_ - offsetData_ - data_size_;
++            for (size_t i = 0; i < cur_element_count; i++) {
++                char *elem = data_level0_memory_ + i * size_data_per_element_;
++                input.read(elem, offsetData_);
++                input.read(elem + offsetData_ + data_size_, tail);
++            }
++        }

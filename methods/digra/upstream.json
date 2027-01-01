@@ -1,0 +1,16 @@
+{
+  "url": "https://github.com/CUHK-DBGroup/DIGRA",
+  "commit": "b82afe7ae6acd9a59cbc00bc3152907790ac4b15",
+  "tree": "d85f0735539e61bde30b514abc8e979b51028dc5",
+  "patched_tree": "1cf402743bf8be3a3b9fba0dc1632780a050d57a",
+  "license": "no LICENSE file upstream",
+  "patches": [
+    "patches/0001-index-save-and-load.patch",
+    "patches/0002-seeded-rng-search-state-reset-zeroed-lists.patch",
+    "patches/0003-grow-capacity-on-demand.patch",
+    "patches/0004-save-without-vectors.patch",
+    "patches/0005-save-checks-last-write.patch",
+    "patches/0006-search-skips-deleted-points.patch",
+    "patches/0007-metric-space.patch"
+  ]
+}

@@ -1,0 +1,45 @@
+# Files of BFCT's faiss fork (BFCT_SOURCE_DIR) that define what the EMA runner
+# builds: the k-means that picks the upper layer of the graph. The build does
+# not read this list: it is what to review before changing the runner's revision
+# (cmake/IndexVersion.cmake). EMA's own sources are pinned by upstream.json.
+#
+# Each line is "faiss <path>". Extend this list when the runner starts calling
+# other code of the fork.
+
+faiss faiss/faiss/Clustering.h
+faiss faiss/faiss/Clustering.cpp
+faiss faiss/faiss/impl/ClusteringHelpers.h
+faiss faiss/faiss/impl/ClusteringHelpers.cpp
+faiss faiss/faiss/impl/ClusteringInitialization.h
+faiss faiss/faiss/impl/ClusteringInitialization.cpp
+faiss faiss/faiss/IndexFlat.h
+faiss faiss/faiss/IndexFlat.cpp
+faiss faiss/faiss/IndexFlatCodes.h
+faiss faiss/faiss/IndexFlatCodes.cpp
+faiss faiss/faiss/utils/distances.h
+faiss faiss/faiss/utils/distances.cpp
+faiss faiss/faiss/utils/distances_dispatch.h
+faiss faiss/faiss/utils/distances_fused/distances_fused.h
+faiss faiss/faiss/utils/distances_fused/distances_fused.cpp
+faiss faiss/faiss/utils/distances_fused/simdlib_based.cpp
+faiss faiss/faiss/utils/distances_fused/simdlib_kernel-inl.h
+faiss faiss/faiss/utils/distances_fused/avx512.cpp
+faiss faiss/faiss/utils/simd_impl/exhaustive_L2sqr_blas_cmax.h
+faiss faiss/faiss/impl/ResultHandler.h
+faiss faiss/faiss/utils/Heap.h
+faiss faiss/faiss/utils/Heap.cpp
+faiss faiss/faiss/utils/ordered_key_value.h
+faiss faiss/faiss/utils/prefetch.h
+faiss faiss/faiss/utils/distances_simd.cpp
+faiss faiss/faiss/utils/simd_impl/distances_autovec-inl.h
+faiss faiss/faiss/utils/simd_impl/distances_sse-inl.h
+faiss faiss/faiss/utils/simd_impl/distances_simdlib256.h
+faiss faiss/faiss/utils/simd_impl/distances_avx2.cpp
+faiss faiss/faiss/utils/simd_impl/distances_avx512.cpp
+faiss faiss/faiss/utils/simd_levels.h
+faiss faiss/faiss/utils/simd_levels.cpp
+faiss faiss/faiss/impl/simd_dispatch.h
+faiss faiss/faiss/utils/random.h
+faiss faiss/faiss/utils/random.cpp
+faiss faiss/CMakeLists.txt
+faiss faiss/faiss/CMakeLists.txt

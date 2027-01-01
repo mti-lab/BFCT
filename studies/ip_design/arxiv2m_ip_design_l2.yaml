@@ -1,0 +1,51 @@
+# Inner-product design of BFCT on arXiv 2M (384 dimensions, normalized), tree
+# `l2` (studies/ip_design/README.md).
+#
+# BFCT built with the L2 k-means tree (BFCT_IP_TREE=l2): L2 k-means of the raw rows
+# at every depth, as the tree of l2.
+# run.sh runs it with the paths.yaml of that build (ip_trees.py); plot.py checks
+# the tree each run's runner reports (build.ip_tree).
+#
+# The three experiments arxiv2m_ip_design_<tree>.yaml are identical but for
+# this comment: the problem and tuning of experiments/arxiv2m_ip_static_range.yaml
+# (shared problem directory), and its BFCT with two node scores:
+#   centroid  ip_score_coef 0: the plain inner product with the centroid, q.c.
+#   spread    ip_score_coef 0.7: q.c plus the spread term (BFCT's score, the
+#             value of arxiv2m_ip_static_range).
+# Their methods are those of youtube_rgb1m_ip_design_<tree>.yaml. The score is
+# a search parameter, so both methods share one index. The patience range is
+# 10 to 1000, as in the method comparison. plot.py refuses experiments that
+# differ in anything else, and methods that differ in anything but ip_score_coef.
+
+problem:
+  seed: 42
+  dataset: {name: arxiv2m, metric: ip}
+  queries: 2000
+  top_k: 10
+  attributes:
+    - {name: submitted_at, kind: numeric, distribution: file}
+  predicates:
+    - {id: A, attribute: submitted_at}
+  selectivities: [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0]
+
+tuning: {target: 0.95, metric: recall_tie, step: 10}
+
+methods:
+  centroid:
+    runner: bfct
+    build: &build {K: 16, max_leaf_size: 1024, leaf_codec: sq8, kmeans_algo: emeans, kmeans_niter: 10,
+                   attribute_defaults: {bins: 8192, binning: quantile}, build_threads: 16,
+                   experimental: {rotation: auto, partial_dims: auto}}
+    search: {beam_width: 32, ip_score_coef: 0.0, rerank_k: 20, patience_row_ref: 16,
+             experimental: {patience_row_exp: 0.3, partial_reject: auto, partial_z: 3}}
+    param: patience
+    min: 10
+    max: 1000
+  spread:
+    runner: bfct
+    build: *build
+    search: {beam_width: 32, ip_score_coef: 0.7, rerank_k: 20, patience_row_ref: 16,
+             experimental: {patience_row_exp: 0.3, partial_reject: auto, partial_z: 3}}
+    param: patience
+    min: 10
+    max: 1000

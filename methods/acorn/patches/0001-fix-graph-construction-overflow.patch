@@ -1,0 +1,47 @@
+Fix two out-of-bounds writes in ACORN's graph construction.
+
+- add_link: when a neighbour list is full, the existing neighbours and the new
+  one are put in a queue and written back. Only level 0 was shrunk to the list
+  size (shrink_neighbor_list, the M_beta compression); at levels >= 1 the list
+  size + 1 entries were written back, so one entry went past the list into the
+  node's next level or the next node's level 0. Levels >= 1 are now cut to the
+  list size by dropping the farthest entries. This is the rule of the ACORN
+  paper (Patel et al., SIGMOD 2024): compression is applied to level 0 only
+  (Sec. 5.2), higher levels hold at most M * gamma neighbours (Sec. 6.1,
+  Table 6) and approximate a KNN graph, not an RNG graph (Sec. 6.3.1).
+- add_with_locks: ep_per_level had max_level slots and ep_per_level[max_level]
+  was written. It now has one slot per level from 0 to the starting level.
+
+The first fix changes the built graph (and recall); the second does not.
+
+diff --git a/faiss/impl/ACORN.cpp b/faiss/impl/ACORN.cpp
+index e2c3da5..493774d 100644
+--- a/faiss/impl/ACORN.cpp
++++ b/faiss/impl/ACORN.cpp
+@@ -678,6 +678,14 @@ void add_link(
+     if (level == 0) {
+         shrink_neighbor_list(qdis, resultSet, end - begin, hnsw.gamma, src, hnsw.metadata[src], hnsw);
+ 
++    } else {
++        // bfct-bench patch: levels >= 1 are not pruned (ACORN paper, Sec. 5.2
++        // and 6.1: at most M * gamma neighbours, a KNN graph), so keep the
++        // closest (end - begin). Writing all of them back put one entry past
++        // the full list, into the next level or the next node's list.
++        while (resultSet.size() > end - begin) {
++            resultSet.pop(); // the top is the farthest
++        }
+     }
+     
+     
+@@ -1058,7 +1066,10 @@ void ACORN::add_with_locks(
+     float d_nearest = ptdis(nearest);
+ 
+     // needed for backtracking in hybrid search - TODO DEPRECATED, remove backtracking things
+-    std::vector<storage_idx_t> ep_per_level(max_level); // idx of nearest node per level
++    // bfct-bench patch: one slot per level 0..level; upstream allocated
++    // max_level slots and wrote ep_per_level[max_level] out of bounds. Sized
++    // from level, not by re-reading max_level, which another thread may raise.
++    std::vector<storage_idx_t> ep_per_level(level + 1); // idx of nearest node per level
+     ep_per_level[level] = nearest;
+ 
+     for (; level > pt_level; level--) {

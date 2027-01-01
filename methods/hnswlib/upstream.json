@@ -1,0 +1,11 @@
+{
+  "url": "https://github.com/nmslib/hnswlib",
+  "commit": "d9b3608c83d83b46c96e25088cb1d729b29dcfe9",
+  "tree": "1b59aaa0fa12b1ea6faec19c9f0fc387db5d935d",
+  "patched_tree": "9b37984284f9613b7aa846bec4253f9456d589ed",
+  "license": "Apache-2.0",
+  "patches": [
+    "patches/0001-save-without-vectors.patch",
+    "patches/0002-given-level-without-draw.patch"
+  ]
+}

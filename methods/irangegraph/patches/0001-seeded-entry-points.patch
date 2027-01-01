@@ -1,0 +1,65 @@
+Seed iRangeGraph's random entry points instead of using the clock.
+
+The build (process_node) and the search (TopDown_nodeentries_search) pick
+random entry points from engines seeded with the current time, so two builds
+from the same input differ and a search depends on when it runs.
+
+- iRangeGraph_Build::seed (default 0): each tree node gets its own engine,
+  seeded from (seed, node depth, node lbound), so that the index does not
+  depend on how the nodes are scheduled on threads.
+- iRangeGraph_Search::search_seed (default 0): every search starts from this
+  seed, as the upstream comment in TopDown_nodeentries_search suggests.
+
+diff --git a/include/construction.h b/include/construction.h
+index a74c60c..c700615 100644
+--- a/include/construction.h
++++ b/include/construction.h
+@@ -15,6 +15,10 @@ namespace iRangeGraph
+     {
+     public:
+         size_t max_threads = 32;
++        // bfct-bench patch: seed of the random entry points of process_node.
++        // Upstream took it from the clock, so two builds from the same input
++        // differed.
++        unsigned seed = 0;
+         SegmentTree *tree;
+         DataLoader *storage;
+         std::vector<std::vector<std::vector<std::pair<float, int>>>> edges;
+@@ -190,8 +194,10 @@ namespace iRangeGraph
+ 
+             copyfirstchild(u);
+             int merged_point_num = u->childs[0]->rbound - u->childs[0]->lbound + 1;
+-            unsigned seed = std::chrono::system_clock::now().time_since_epoch().count();
+-            std::default_random_engine e(seed);
++            // bfct-bench patch: one stream per tree node, derived from the seed and
++            // the node, so that the result does not depend on thread scheduling.
++            std::seed_seq node_seed{seed, static_cast<unsigned>(u->depth), static_cast<unsigned>(u->lbound)};
++            std::default_random_engine e(node_seed);
+ 
+             for (int i = 1; i < u->childs.size(); i++)
+             {
+diff --git a/include/iRG_search.h b/include/iRG_search.h
+index b54ef71..a92aadc 100644
+--- a/include/iRG_search.h
++++ b/include/iRG_search.h
+@@ -12,6 +12,8 @@ namespace iRangeGraph
+     class iRangeGraph_Search
+     {
+     public:
++        // bfct-bench patch: seed of the random entry points of every search.
++        unsigned search_seed = 0;
+         DataLoader *storage;
+         SegmentTree *tree;
+         size_t max_elements_{0};
+@@ -180,8 +182,9 @@ namespace iRangeGraph
+         {
+             // To fix the starting points for different 'ef' parameter, set seed to a fixed number, e.g., seed =0
+             // unsigned seed = 0;
+-            unsigned seed = std::chrono::system_clock::now().time_since_epoch().count();
+-            std::default_random_engine e(seed);
++            // bfct-bench patch: every search starts from search_seed instead of the
++            // clock, so that a search does not depend on the time or on earlier searches.
++            std::default_random_engine e(search_seed);
+ 
+             std::priority_queue<PFI, std::vector<PFI>, std::greater<PFI>> candidate_set;
+             std::priority_queue<PFI> top_candidates;

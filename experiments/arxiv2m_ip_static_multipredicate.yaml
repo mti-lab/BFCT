@@ -1,0 +1,61 @@
+# arXiv 2M, inner product, static: a label_any predicate on the archive and a range predicate on the
+# time of the first version, combined with "and".
+# Conditions are drawn label first (condition_generation, label_mode multiple).
+# Every query is also a base row and stays in the base. Curator does not support the inner product.
+
+problem:
+  seed: 42
+  dataset: {name: arxiv2m, metric: ip}
+  queries: 2000
+  top_k: 10
+  attributes:
+    - {name: archive, kind: label, distribution: file}
+    - {name: submitted_at, kind: numeric, distribution: file}
+  predicates:
+    - {id: A, attribute: archive, match: any}
+    - {id: B, attribute: submitted_at}
+  selectivities: [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0]
+  condition_generation: {label_mode: multiple, label_selectivity_power: 0.5, label_band: 0.25}
+
+tuning: {target: 0.95, metric: recall_tie, step: 10}
+
+methods:
+  BFCT:
+    runner: bfct
+    build: {K: 16, max_leaf_size: 1024, leaf_codec: sq8, kmeans_algo: emeans, kmeans_niter: 10,
+            attribute_defaults: {bins: 8192, binning: quantile}, build_threads: 16,
+            experimental: {rotation: auto, partial_dims: auto}}
+    search: {beam_width: 32, ip_score_coef: 0.7, rerank_k: 20, patience_row_ref: 16,
+             experimental: {patience_row_exp: 0.3, partial_reject: auto, partial_z: 3}}
+    param: patience
+    min: 10
+    max: 1000
+  ACORN:
+    runner: acorn
+    build: {M: 40, gamma: 20, M_beta: 80, build_threads: 16}
+    search: {}
+    param: ef_search
+    min: 10
+    max: 1000
+  EMA:
+    runner: ema
+    build: {M: 40, ef_construction: 400, ft_bits: 256, build_threads: 16}
+    search: {ef_top: 1, ft_routing_min_deg: 16}
+    param: ef
+    min: 10
+    max: 1000
+  faiss-hnsw:
+    runner: faiss
+    build: {M: 40, ef_construction: 400, build_threads: 16}
+    search: {}
+    param: ef_search
+    min: 10
+    max: 1000
+  hnswlib:
+    runner: hnswlib
+    build: {M: 40, ef_construction: 400, build_threads: 16}
+    search: {}
+    param: ef_search
+    min: 10
+    max: 1000
+

@@ -1,0 +1,67 @@
+# YouTube-RGB 1M, L2, static: a label_any predicate on the top-level category and a range predicate
+# on the publish time, combined with "and".
+# Conditions are drawn label first (condition_generation, label_mode multiple).
+
+problem:
+  seed: 42
+  dataset: {name: youtube_rgb1m, metric: l2}
+  queries: 2000
+  top_k: 10
+  attributes:
+    - {name: vertical1, kind: label, distribution: file}
+    - {name: published_at, kind: numeric, distribution: file}
+  predicates:
+    - {id: A, attribute: vertical1, match: any}
+    - {id: B, attribute: published_at}
+  selectivities: [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0]
+  condition_generation: {label_mode: multiple, label_selectivity_power: 0.5, label_band: 0.25}
+
+tuning: {target: 0.95, metric: recall_tie, step: 10}
+
+methods:
+  BFCT:
+    runner: bfct
+    build: {K: 16, max_leaf_size: 1024, leaf_codec: sq8, kmeans_algo: emeans, kmeans_niter: 10,
+            attribute_defaults: {bins: 8192, binning: quantile}, build_threads: 16,
+            experimental: {rotation: auto, partial_dims: auto}}
+    search: {beam_width: 32, stop_gamma: 1.75, rerank_k: 20, patience_row_ref: 16,
+             experimental: {patience_row_exp: 0.3, partial_reject: auto, partial_z: 2}}
+    param: patience
+    min: 10
+    max: 1000
+  ACORN:
+    runner: acorn
+    build: {M: 40, gamma: 20, M_beta: 80, build_threads: 16}
+    search: {}
+    param: ef_search
+    min: 10
+    max: 1000
+  Curator:
+    runner: curator
+    build: {nlist: 32, max_sl_size: 256, max_leaf_size: 256, build_threads: 16}
+    search: {beam_size: 4, variance_boost: 0.4}
+    param: search_ef
+    min: 10
+    max: 1000
+  EMA:
+    runner: ema
+    build: {M: 40, ef_construction: 400, ft_bits: 256, build_threads: 16}
+    search: {ef_top: 1, ft_routing_min_deg: 16}
+    param: ef
+    min: 10
+    max: 1000
+  faiss-hnsw:
+    runner: faiss
+    build: {M: 40, ef_construction: 400, build_threads: 16}
+    search: {}
+    param: ef_search
+    min: 10
+    max: 1000
+  hnswlib:
+    runner: hnswlib
+    build: {M: 40, ef_construction: 400, build_threads: 16}
+    search: {}
+    param: ef_search
+    min: 10
+    max: 1000
+

@@ -1,0 +1,83 @@
+# SIFT10K, L2, dynamic: build from 50% of the vectors and insert the rest in 5 steps, searching
+# every query after each.
+
+problem:
+  seed: 42
+  dataset: {name: sift10k, metric: l2}
+  top_k: 10
+  attributes:
+    - {name: range, kind: numeric, dtype: int32, distribution: uniform, min: 0, max: 999}
+  predicates:
+    - {id: A, attribute: range}
+  selectivities: [0.5, 0.1, 0.01, 0.001]
+  dynamic: {operation: insert, steps: 5, final_ratio: 0.5, query_mode: full}
+
+tuned_on: sift10k_static_range.yaml
+
+methods:
+  BFCT:
+    runner: bfct
+    build: {K: 16, max_leaf_size: 512, leaf_codec: sq8, kmeans_niter: 10,
+            attribute_defaults: {bins: 5000, binning: quantile}, build_threads: 1,
+            kmeans_algo: lloyd}
+    search: {beam_width: 16, stop_gamma: 2.0, rerank_k: 20, patience_row_ref: 0}
+    param: patience
+    min: 5
+    max: 640
+    update: [{execution: single}, {execution: batch}]
+  hnswlib:
+    runner: hnswlib
+    build: {M: 16, ef_construction: 400, build_threads: 1}
+    search: {}
+    param: ef_search
+    min: 10
+    max: 800
+    update: [{execution: single}, {execution: batch}]
+  faiss-hnsw:
+    runner: faiss
+    build: {M: 16, ef_construction: 400, build_threads: 1}
+    search: {}
+    param: ef_search
+    min: 10
+    max: 800
+    update: [{execution: single}, {execution: batch}]
+  ACORN:
+    runner: acorn
+    build: {M: 16, gamma: 10, M_beta: 16, build_threads: 1}
+    search: {}
+    param: ef_search
+    min: 10
+    max: 800
+    update: [{execution: single}, {execution: batch}]
+  Curator:
+    runner: curator
+    build: {nlist: 16, max_sl_size: 128, max_leaf_size: 128, build_threads: 1}
+    search: {beam_size: 4, variance_boost: 0.4}
+    param: search_ef
+    min: 64
+    max: 4096
+    update: [{execution: single}, {execution: batch}]
+  EMA:
+    runner: ema
+    build: {M: 16, ef_construction: 400, ft_bits: 256, build_threads: 1}
+    search: {ef_top: 1, ft_routing_min_deg: 8}
+    param: ef
+    min: 10
+    max: 800
+    update: [{execution: single}, {execution: batch}]
+  iRangeGraph:
+    runner: irangegraph
+    build: {M: 16, ef_construction: 400, build_threads: 1}
+    search: {}
+    param: ef_search
+    min: 10
+    max: 800
+    update: [{execution: single}, {execution: batch}]
+  DIGRA:
+    runner: digra
+    build: {M: 16, ef_construction: 400}
+    search: {}
+    param: ef_search
+    min: 10
+    max: 800
+    update: [{execution: single}, {execution: batch}]

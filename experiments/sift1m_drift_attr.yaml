@@ -1,0 +1,75 @@
+# SIFT1M, L2, dynamic: rewrite every attribute value in 10 steps, searching the same 2000 queries
+# after each.
+
+problem:
+  seed: 42
+  dataset: {name: sift1m, metric: l2}
+  top_k: 10
+  # The first 2000 query rows, searched at every stage.
+  queries: 2000
+  attributes:
+    - {name: num, kind: numeric, dtype: int32, distribution: uniform, min: 0, max: 99999}
+  predicates:
+    - {id: A, attribute: num}
+  selectivities: [0.001, 0.01, 0.1, 0.5]
+  dynamic: {operation: update_attr, attribute: num, steps: 10, final_ratio: 1.0, values: {distribution: uniform, min: 0, max: 99999}, query_mode: full}
+
+tuned_on: sift1m_static_range.yaml
+
+# The indexes of these methods do not hold the numeric attribute: their update_attr
+# only changes the value the benchmark stores for them, not the method's own index.
+plot:
+  skip_update_time: [hnswlib, ACORN, Curator, faiss-hnsw]
+
+methods:
+  BFCT:
+    runner: bfct
+    build: {K: 16, max_leaf_size: 1024, leaf_codec: sq8, kmeans_algo: emeans, kmeans_niter: 10,
+            attribute_defaults: {bins: 8192, binning: quantile}, build_threads: 16,
+            experimental: {rotation: auto, partial_dims: auto}}
+    search: {beam_width: 32, stop_gamma: 1.75, rerank_k: 20, patience_row_ref: 16,
+             experimental: {patience_row_exp: 0.3, partial_reject: auto, partial_z: 2}}
+    param: patience
+    min: 10
+    max: 1000
+    update: [{execution: single}, {execution: batch}]
+  ACORN:
+    runner: acorn
+    build: {M: 40, gamma: 20, M_beta: 80, build_threads: 16}
+    search: {}
+    param: ef_search
+    min: 10
+    max: 1000
+    update: [{execution: single}]
+  Curator:
+    runner: curator
+    build: {nlist: 32, max_sl_size: 256, max_leaf_size: 256, build_threads: 16}
+    search: {beam_size: 4, variance_boost: 0.4}
+    param: search_ef
+    min: 10
+    max: 1000
+    update: [{execution: single}]
+  EMA:
+    runner: ema
+    build: {M: 40, ef_construction: 400, ft_bits: 256, build_threads: 16}
+    search: {ef_top: 1, ft_routing_min_deg: 16}
+    param: ef
+    min: 10
+    max: 1000
+    update: [{execution: single}, {execution: batch}]
+  faiss-hnsw:
+    runner: faiss
+    build: {M: 40, ef_construction: 400, build_threads: 16}
+    search: {}
+    param: ef_search
+    min: 10
+    max: 1000
+    update: [{execution: single}]
+  hnswlib:
+    runner: hnswlib
+    build: {M: 40, ef_construction: 400, build_threads: 16}
+    search: {}
+    param: ef_search
+    min: 10
+    max: 1000
+    update: [{execution: single}]

@@ -1,0 +1,74 @@
+# Ablation of BFCT's leaf scan on YouTube-RGB 1M (1024 dimensions) with L2
+# (studies/leaf_scan/README.md).
+#
+# The problem and the tuning are those of experiments/youtube_rgb1m_static_range.yaml,
+# so the run shares its problem directory and its ground truth.
+# Its BFCT leaves the leaf scan to BFCT's automatic rule (rotation, partial_dims and
+# partial_reject auto), which resolves to `rotation` from 256 dimensions.
+#
+# The four methods add the parts of the leaf scan one at a time; every other
+# build and search parameter is that of youtube_rgb1m_static_range's BFCT:
+#   float32         leaf_codec none: float32 distances to the leaf rows.
+#   sq8             leaf_codec sq8 with rerank_k 20.
+#   partial-reject  + partial-dimension rejection without a rotation
+#                   (partial_dims auto (256), partial_reject, partial_z 2: ADSampling's
+#                   test with L2).
+#   rotation        + a random rotation in front of BFCT (rotation auto: Hadamard,
+#                   since 1024 is a power of 2): the leaf scan of
+#                   youtube_rgb1m_static_range's BFCT.
+# float32 leaves out rerank_k, which only the SQ8 scan uses (the runner rejects it
+# without one); plot.py lets it differ. Apart from it the methods differ in the leaf
+# scan alone (plot.py checks it).
+
+problem:
+  seed: 42
+  dataset: {name: youtube_rgb1m, metric: l2}
+  queries: 2000
+  top_k: 10
+  attributes:
+    - {name: published_at, kind: numeric, distribution: file}
+  predicates:
+    - {id: A, attribute: published_at}
+  selectivities: [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0]
+
+tuning: {target: 0.95, metric: recall_tie, step: 10}
+
+methods:
+  float32:
+    runner: bfct
+    build: {K: 16, max_leaf_size: 1024, leaf_codec: none, kmeans_algo: emeans, kmeans_niter: 10,
+            attribute_defaults: {bins: 8192, binning: quantile}, build_threads: 16}
+    search: {beam_width: 32, stop_gamma: 1.75, patience_row_ref: 16,
+                     experimental: {patience_row_exp: 0.3}}
+    param: patience
+    min: 10
+    max: 1000
+  sq8:
+    runner: bfct
+    build: {K: 16, max_leaf_size: 1024, leaf_codec: sq8, kmeans_algo: emeans, kmeans_niter: 10,
+            attribute_defaults: {bins: 8192, binning: quantile}, build_threads: 16,
+            experimental: {rotation: none, partial_dims: 0}}
+    search: &search {beam_width: 32, stop_gamma: 1.75, rerank_k: 20, patience_row_ref: 16,
+                     experimental: {patience_row_exp: 0.3}}
+    param: patience
+    min: 10
+    max: 1000
+  partial-reject:
+    runner: bfct
+    build: {K: 16, max_leaf_size: 1024, leaf_codec: sq8, kmeans_algo: emeans, kmeans_niter: 10,
+            attribute_defaults: {bins: 8192, binning: quantile}, build_threads: 16,
+            experimental: {partial_dims: auto, rotation: none}}
+    search: &partial {beam_width: 32, stop_gamma: 1.75, rerank_k: 20, patience_row_ref: 16,
+                      experimental: {patience_row_exp: 0.3, partial_reject: true, partial_z: 2}}
+    param: patience
+    min: 10
+    max: 1000
+  rotation:
+    runner: bfct
+    build: {K: 16, max_leaf_size: 1024, leaf_codec: sq8, kmeans_algo: emeans, kmeans_niter: 10,
+            attribute_defaults: {bins: 8192, binning: quantile}, build_threads: 16,
+            experimental: {rotation: auto, partial_dims: auto}}
+    search: *partial
+    param: patience
+    min: 10
+    max: 1000

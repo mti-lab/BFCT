@@ -1,0 +1,33 @@
+Use a given level without drawing one.
+
+addPoint(data, label, level) draws a level from level_generator_ for every
+point and replaces it with `level` only when `level > 0`, so level 0 cannot
+be given, and the draw happens even when the level is given. The draw holds
+only the point's own lock: when several threads add points, they share the
+generator without a lock (a data race), and the levels depend on the order in
+which the threads reach it.
+
+With this patch, a level >= 0 is used as given and the generator is not
+drawn; -1 (what the public addPoint(data, label) passes) draws as before. The
+runner draws every point's level with getRandomLevel() on one thread, in ID
+order, and passes it, so the levels depend only on the seed and the IDs,
+whatever the number of threads. With one thread this gives the same levels,
+and the same graph, as upstream's addPoint(data, label).
+
+diff --git a/hnswlib/hnswalg.h b/hnswlib/hnswalg.h
+index 088227c..7645e9f 100644
+--- a/hnswlib/hnswalg.h
++++ b/hnswlib/hnswalg.h
+@@ -1216,9 +1216,9 @@ class HierarchicalNSW : public AlgorithmInterface<dist_t> {
+         }
+ 
+         std::unique_lock <std::mutex> lock_el(link_list_locks_[cur_c]);
+-        int curlevel = getRandomLevel(mult_);
+-        if (level > 0)
+-            curlevel = level;
++        // bfct-bench patch: a level >= 0 is used as given, without a draw of
++        // the level generator; -1 draws the level as upstream does.
++        int curlevel = level >= 0 ? level : getRandomLevel(mult_);
+ 
+         element_levels_[cur_c] = curlevel;
+ 

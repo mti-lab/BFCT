@@ -1,0 +1,66 @@
+Grow the capacity when it is reached, and make resize() keep the index.
+
+The build constructor takes the capacity (maxEleNum) up front, and
+addPoint() wrote past the arrays once eleCount reached it. An index in use
+does not know how many points will come, so addPoint() now grows the
+capacity by half (at least one point) when it is full.
+
+Upstream resize() could not be used for that:
+- it cleared the deleted flag of every point;
+- it re-seeded the random engine, so the results after the first growth
+  differed from those of an index built with more room;
+- when maxLayer (the layers of every neighbour list, computed from the
+  capacity) grew, the grown tail of each list was left uninitialised and
+  read as neighbour lists;
+- it allocated a list for every new slot after realloc() had already done
+  so, leaking one per slot.
+
+resize() now keeps the deleted flags and the engine, zeroes the grown
+layers of the lists of the points added so far, and leaves new slots
+without a list (addPoint() allocates it). The capacity changes no edge and
+no tree node, only these sizes, so the grown index is the index a build
+with that capacity makes.
+
+edit TreeHNSW.hpp
+@@ -395,0 +396,6 @@
++        // bfct-bench patch: grow the capacity by half when it is reached, as
++        // an index that does not know how many points will come must;
++        // upstream wrote past the arrays instead.
++        if (eleCount >= maxNum) {
++            resize(maxNum + std::max<size_t>(1, maxNum / 2));
++        }
+@@ -416,0 +423,6 @@
++    // bfct-bench patch: resize() rewritten. Upstream cleared the deleted
++    // flags of every point, re-seeded the random engine, left the grown tail
++    // of each neighbour list uninitialised when maxLayer grew, and leaked a
++    // list per new slot. The capacity changes no edge and no tree node: it
++    // sizes the arrays and maxLayer (the layers of every neighbour list) only,
++    // so the grown index is the index a build with that capacity makes.
+@@ -418,3 +430,4 @@
++        if (newMaxN <= maxNum) return;
++        const size_t oldMaxNum = maxNum;
++        const int oldMaxLayer = maxLayer;
++        const size_t maxEleNum = newMaxN;
+@@ -424,8 +436,0 @@
+@@ -434 +439 @@
++        vecData_ = (char*) realloc(vecData_, maxEleNum * dim * sizeof(float));
+@@ -436,13 +441,3 @@
++        if (visited_array == nullptr || keyList_ == nullptr || valueList_ == nullptr || vecData_ == nullptr ||
++            isDeleted == nullptr) {
++            throw std::runtime_error("failed to grow the DIGRA index");
+@@ -450,3 +445,13 @@
++        memset(visited_array, 0, maxEleNum * sizeof(unsigned int));
++        memset(isDeleted + oldMaxNum, 0, (maxEleNum - oldMaxNum) * sizeof(bool));
++
++        // Lists exist for the points added so far; a new slot gets its list
++        // in addPoint(). Extra layers are zero, as calloc makes them.
++        linklist.resize(maxEleNum, nullptr);
++        if (maxLayer > oldMaxLayer) {
++            for (size_t i = 0; i < eleCount; i++) {
++                char* grown = (char*) realloc(linklist[i], (maxLayer + 1) * sizeLinkList);
++                if (grown == nullptr) throw std::runtime_error("failed to grow a DIGRA neighbour list");
++                memset(grown + (oldMaxLayer + 1) * sizeLinkList, 0, (maxLayer - oldMaxLayer) * sizeLinkList);
++                linklist[i] = grown;
++            }
+@@ -454 +459 @@
++        maxNum = maxEleNum;

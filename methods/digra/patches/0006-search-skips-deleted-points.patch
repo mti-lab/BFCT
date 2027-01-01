@@ -1,0 +1,36 @@
+Skip deleted points in every path that puts a point into a search result.
+
+searchBaseLayer0() takes candidates from two places: the graphs of the
+current tree layer and, when the range is split between two subtrees
+(splitPoint != -1), the graph of the split layer. The first checks
+isDeleted before a candidate enters the result; the second did not. erase()
+only marks a point deleted and leaves it in the graphs, so the second path
+returned erased points, among them the old copy of a point whose value was
+updated by erase() and addPoint(), with its old value.
+
+queryRange() returns the point of a tree leaf without a graph search when
+the range falls within that leaf, unchecked, also when no value lies in the
+range.
+
+With this patch, the split-layer path admits a candidate into the result
+only if it is not deleted, as the other path does, and queryRange() returns
+the leaf's point only if it is live and its value lies in the range.
+Deleted points are still visited and expanded as before; they no longer
+enter the result (so they no longer tighten the search's distance bound).
+
+edit TreeHNSW.hpp
+@@ -393 +393,6 @@
++            // bfct-bench patch: return the leaf's point only if it is live and
++            // in the range. Upstream returned it unchecked, also when no value
++            // lies in the range.
++            const tableint leaf = highNode->entryPoint;
++            if (!isDeleted[leaf] && valueList_[leaf] >= rangeL && valueList_[leaf] <= rangeR)
++                top.push({0,keyList_[leaf]});
+@@ -1493,2 +1498,7 @@
++                        // bfct-bench patch: skip deleted points, as the
++                        // other branch does. Upstream admitted them here, so
++                        // an erased copy (left in the graph by erase()) was
++                        // returned with its old value.
++                        if (!isDeleted[candidate_id])
++                            if ( valueList_[candidate_id] >= rangeL && valueList_[candidate_id] <= rangeR)
++                                top_candidates.emplace(dist1, cid);

@@ -1,0 +1,12 @@
+{
+  "url": "https://github.com/lmccccc/EMA",
+  "commit": "d95fb49973f4fe53f5a2c1ac444dd5fdb879f551",
+  "tree": "06c7f4c99ddca41677b06d9880bb6dd907babe6a",
+  "patched_tree": "9736ad5c41427cfb649642c2dd07c80343e104a5",
+  "license": "no LICENSE file upstream (hnswlib/ carries the hnswlib license)",
+  "patches": [
+    "patches/0001-fix-sse-categorical-attr-check.patch",
+    "patches/0002-save-without-vectors.patch",
+    "patches/0003-save-checks-write.patch"
+  ]
+}

@@ -1,0 +1,16 @@
+# Python environment and generated files
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+/runners/build/
+# Tree runner builds of studies/ip_design (run.sh)
+/runners/build_ip_tree/
+/third_party/
+# Datasets (datasets/README.md); no trailing slash, so that a symbolic link is ignored too
+/data
+# Work directories of the experiments (paths.yaml: work), and local run scripts and outputs
+/work/
+# Machine paths of the pipeline (copied from paths.example.yaml)
+/paths.yaml

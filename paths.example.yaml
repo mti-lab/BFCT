@@ -1,0 +1,35 @@
+# Machine paths of the pipeline (docs/benchmark.md). Copy this file to
+# paths.yaml (ignored by git) and edit it, or pass another file with --paths.
+# Relative paths are resolved against the directory of this file.
+
+# Problems, indexes and dataset SHA-256, shared by every experiment. Keep it
+# on the file system of work: the tuning hard-links the problem's files into
+# its subsets, and copies them (with a warning) when it cannot. With this
+# default, do not name an experiment "cache": it would write into the cache.
+cache: work/cache
+# Experiment <name> writes to <work>/<name>/.
+work: work
+# The runner build directory (<runners>/<runner>/<runner>_runner, <runners>/ground_truth/ground_truth).
+runners: runners/build
+
+# The dataset files, by the dataset.name of a problem. attributes is the
+# attribute directory, for attributes with distribution file. How to download
+# and prepare each dataset is in datasets/README.md, which uses these paths.
+datasets:
+  sift10k:
+    base: data/siftsmall/siftsmall_base.fvecs
+    query: data/siftsmall/siftsmall_query.fvecs
+  sift1m:
+    base: data/sift/sift_base.fvecs
+    query: data/sift/sift_query.fvecs
+  sift10m:
+    base: data/sift10m/sift10m_base.bvecs
+    query: data/sift10m/sift10m_query.bvecs
+  youtube_rgb1m:
+    base: data/youtube_rgb1m/youtube_rgb_base.npy
+    query: data/youtube_rgb1m/youtube_rgb_query.npy
+    attributes: data/youtube_rgb1m/attributes
+  arxiv2m:
+    base: data/arxiv/vectors.npy
+    query: data/arxiv/2m/arxiv_query.npy
+    attributes: data/arxiv/2m/attributes

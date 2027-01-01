@@ -1,0 +1,107 @@
+# Files of the BFCT sources that define what the BFCT runner builds and
+# returns, relative to BFCT_SOURCE_DIR. The build does not read this list: it is
+# what to review before changing the runner's revision (cmake/IndexVersion.cmake).
+#
+# Besides BFCT itself, the list covers the faiss code BFCT calls into:
+# * k-means for build and leaf splits: Clustering on an IndexFlatL2 (L2) or
+#   IndexFlatIP (inner product) that assigns with BFCT's kernels, plus the centroid
+#   update / empty-cluster split helpers and the sampling RNG (spherical for the
+#   inner product); e-means (impl/bfct/Emeans.*, build.kmeans_algo emeans) draws
+#   from the same rand_perm;
+# * fvec_L2sqr, the leaf distance of the search, and its SIMD variants;
+# * fvec_norm_L2sqr and fvec_madd (norms and sigma of the inner product);
+# * the SIMD level selection that picks those variants and the BFCT kernels;
+# * the fork's CMake files, which set the per-file ISA flags of all of these.
+# Only x86 variants are listed; ARM / RVV files are not compiled on x86_64.
+# Extend this list when BFCT starts calling other faiss code.
+
+# BFCT.
+faiss/faiss/IndexBFCT.h
+faiss/faiss/IndexBFCT.cpp
+faiss/faiss/impl/bfct/AttributeSchema.cpp
+faiss/faiss/impl/bfct/AttributeSchema.h
+faiss/faiss/impl/bfct/Binning.cpp
+faiss/faiss/impl/bfct/Binning.h
+faiss/faiss/impl/bfct/BitmapMaintenance.cpp
+faiss/faiss/impl/bfct/Build.cpp
+faiss/faiss/impl/bfct/BuildParams.h
+faiss/faiss/impl/bfct/Diagnostics.cpp
+faiss/faiss/impl/bfct/Emeans.cpp
+faiss/faiss/impl/bfct/Emeans.h
+faiss/faiss/impl/bfct/InnerProduct.cpp
+faiss/faiss/impl/bfct/KernelHooks.cpp
+faiss/faiss/impl/bfct/KernelHooks.h
+faiss/faiss/impl/bfct/LeafScan-inl.h
+faiss/faiss/impl/bfct/LeafStorage.cpp
+faiss/faiss/impl/bfct/LeafStorage.h
+faiss/faiss/impl/bfct/NodeTest-inl.h
+faiss/faiss/impl/bfct/PartialRejection.h
+faiss/faiss/impl/bfct/Predicate.cpp
+faiss/faiss/impl/bfct/Predicate.h
+faiss/faiss/impl/bfct/Search.cpp
+faiss/faiss/impl/bfct/SearchPhaseTiming-inl.h
+faiss/faiss/impl/bfct/SearchScratch.h
+faiss/faiss/impl/bfct/SearchTypes.h
+faiss/faiss/impl/bfct/Serialization.cpp
+faiss/faiss/impl/bfct/Thresholds.h
+faiss/faiss/impl/bfct/Tree.cpp
+faiss/faiss/impl/bfct/Tree.h
+faiss/faiss/impl/bfct/TreeHelpers-inl.h
+faiss/faiss/impl/bfct/Update.cpp
+faiss/faiss/utils/simd_impl/bfct_sq8.h
+faiss/faiss/utils/simd_impl/bfct_dispatch.h
+faiss/faiss/utils/simd_impl/bfct_kernels.h
+faiss/faiss/utils/simd_impl/bfct_kernels_avx2.cpp
+faiss/faiss/utils/simd_impl/bfct_kernels_avx512.cpp
+
+# The random rotation in front of BFCT (build.rotation): the wrapper, faiss's
+# rotations (VectorTransform; RandomRotationMatrix's QR in utils.cpp) and
+# their file format (index_read / index_write).
+faiss/faiss/IndexBFCTPreTransform.h
+faiss/faiss/IndexBFCTPreTransform.cpp
+faiss/faiss/VectorTransform.h
+faiss/faiss/VectorTransform.cpp
+faiss/faiss/utils/utils.cpp
+faiss/faiss/impl/index_read.cpp
+faiss/faiss/impl/index_write.cpp
+
+# faiss build configuration (per-file ISA flags of the dd build).
+faiss/CMakeLists.txt
+faiss/faiss/CMakeLists.txt
+
+# faiss: k-means (build and leaf splits).
+faiss/faiss/Clustering.h
+faiss/faiss/Clustering.cpp
+faiss/faiss/impl/ClusteringHelpers.h
+faiss/faiss/impl/ClusteringHelpers.cpp
+faiss/faiss/IndexFlat.h
+faiss/faiss/IndexFlat.cpp
+faiss/faiss/IndexFlatCodes.h
+faiss/faiss/IndexFlatCodes.cpp
+faiss/faiss/utils/random.h
+faiss/faiss/utils/random.cpp
+faiss/faiss/utils/Heap.h
+faiss/faiss/utils/Heap.cpp
+
+# faiss: L2 distances (k-means assignment and the search's fvec_L2sqr).
+faiss/faiss/utils/distances.h
+faiss/faiss/utils/distances.cpp
+faiss/faiss/utils/distances_dispatch.h
+faiss/faiss/utils/distances_simd.cpp
+faiss/faiss/utils/simd_impl/distances_autovec-inl.h
+faiss/faiss/utils/simd_impl/distances_sse-inl.h
+faiss/faiss/utils/simd_impl/distances_simdlib256.h
+faiss/faiss/utils/simd_impl/distances_avx2.cpp
+faiss/faiss/utils/simd_impl/distances_avx512.cpp
+faiss/faiss/utils/simd_impl/exhaustive_L2sqr_blas_cmax.h
+faiss/faiss/utils/distances_fused/distances_fused.h
+faiss/faiss/utils/distances_fused/distances_fused.cpp
+faiss/faiss/utils/distances_fused/simdlib_based.cpp
+faiss/faiss/utils/distances_fused/simdlib_kernel-inl.h
+faiss/faiss/utils/distances_fused/avx512.cpp
+
+# faiss: SIMD level selection (dynamic dispatch) and prefetch.
+faiss/faiss/utils/simd_levels.h
+faiss/faiss/utils/simd_levels.cpp
+faiss/faiss/impl/simd_dispatch.h
+faiss/faiss/utils/prefetch.h

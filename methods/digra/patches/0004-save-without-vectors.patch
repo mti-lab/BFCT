@@ -1,0 +1,64 @@
+Save and load an index without its vectors.
+
+DIGRA keeps its own copy of the vectors (vecData_), and the save format of
+patch 0001 writes it. The benchmark has the vectors in the dataset's base
+file, so a saved index need not hold them (for 10M vectors of 128
+dimensions they are 5 GB per index).
+
+save() takes `with_vectors`; false writes format version 2, which is the
+version 1 layout without the vector block. load() and the loading
+constructor take `vectors`, rows of `vector_dim` floats indexed by key,
+and fill the slot of each point from the row of its key; a file whose
+dimension is not `vector_dim` is rejected before any row is copied. A
+version 1 file is read as before.
+
+edit TreeHNSW.hpp
+@@ -106,2 +106,5 @@
++    // bfct-bench patch: `vectors` re-attaches the vectors of an index saved
++    // without them (see load()).
++    explicit RangeHNSW(const std::string& index_path, uint32_t seed = kDefaultSeed, const float* vectors = nullptr,
++                       size_t vector_count = 0, int vector_dim = 0): space(1), seed_(seed) {
++        load(index_path, vectors, vector_count, vector_dim);
+@@ -114 +117,3 @@
++    // bfct-bench patch: with `with_vectors` false, the file (format version 2)
++    // leaves out the vectors, which load() then takes from its caller.
++    void save(const std::string& index_path, bool with_vectors = true) const {
+@@ -122 +127 @@
++        writeScalar<uint32_t>(out, with_vectors ? 1U : 2U);  // format version (bfct-bench patch: 2 has no vectors)
+@@ -136 +141,2 @@
++        if (with_vectors)  // bfct-bench patch
++            out.write(reinterpret_cast<const char*>(vecData_), static_cast<std::streamsize>(active_count * static_cast<uint64_t>(dim) * sizeof(float)));
+@@ -185 +191,6 @@
++    // bfct-bench patch: a file saved without vectors (format version 2) needs
++    // `vectors`, `vector_count` rows of `vector_dim` floats indexed by key: the
++    // point with key k gets row k. The file's dimension must be `vector_dim`.
++    // A file with vectors ignores them.
++    void load(const std::string& index_path, const float* vectors = nullptr, size_t vector_count = 0,
++              int vector_dim = 0) {
+@@ -201 +212 @@
++        if (version != 1U && version != 2U) {  // bfct-bench patch: version 2
+@@ -203,0 +215,4 @@
++        const bool has_vectors = version == 1U;
++        if (!has_vectors && vectors == nullptr) {
++            throw std::runtime_error("the DIGRA index was saved without vectors; pass them to load()");
++        }
+@@ -205,0 +221,5 @@
++        // bfct-bench patch: check before the rows are copied with this dimension.
++        if (!has_vectors && dim != vector_dim) {
++            throw std::runtime_error("the DIGRA index has dimension " + std::to_string(dim) +
++                                     ", the given vectors " + std::to_string(vector_dim));
++        }
+@@ -247 +267,13 @@
++        if (has_vectors) {
++            in.read(reinterpret_cast<char*>(vecData_), static_cast<std::streamsize>(active_count * static_cast<size_t>(dim) * sizeof(float)));
++        } else {
++            // bfct-bench patch: slot i holds the point with key keyList_[i].
++            for (size_t i = 0; i < active_count; ++i) {
++                const int key = keyList_[i];
++                if (key < 0 || static_cast<size_t>(key) >= vector_count) {
++                    throw std::runtime_error("no vector given for DIGRA key " + std::to_string(key));
++                }
++                std::memcpy(vecData_ + i * dim * sizeof(float), vectors + static_cast<size_t>(key) * dim,
++                            dim * sizeof(float));
++            }
++        }

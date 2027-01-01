@@ -1,0 +1,53 @@
+Seed DIGRA's random engine, let the caller reset the search state, and
+zero the neighbour lists.
+
+The random engine eng picks entry points in the build and in the search.
+Upstream seeds it from std::random_device, so two builds from the same input
+differ. It is now seeded from a constructor argument (default 42) in the
+build, the load and resize.
+
+A search writes searchLayer and advances eng, and nothing resets them, so a
+search depends on the searches run before it in the same process.
+reset_search_state() recreates eng from the seed and clears searchLayer; the
+runner calls it before each search.
+
+The neighbour lists are allocated with calloc instead of malloc. Only the
+first count entries of a list are written, but save() writes whole blocks,
+so with malloc the same seed saved different bytes.
+
+edit TreeHNSW.hpp
+@@ -32,0 +33,14 @@
++    // bfct-bench patch: the random engine (which picks entry points in the
++    // build and the search) is seeded from `seed` instead of
++    // std::random_device, so that the same seed builds the same index.
++    static constexpr uint32_t kDefaultSeed = 42u;
++
++    // bfct-bench patch: searches write searchLayer and advance eng and never
++    // reset them, so a search depends on the searches before it in the same
++    // process. Call this before a search to start from the state right after
++    // the build or the load.
++    void reset_search_state() {
++        eng = std::mt19937(seed_);
++        std::fill(searchLayer.begin(), searchLayer.end(), 0);
++    }
++
+@@ -41 +55,2 @@
++            int ef_con,
++            uint32_t seed = kDefaultSeed
+@@ -43 +58 @@
++            M(m),ef_construction(ef_con), space(d), dim(d), linklist(maxEleNum), searchLayer(maxEleNum), eleCount(eleNum), maxNum(maxEleNum), seed_(seed){
+@@ -52,2 +67 @@
++        eng = std::mt19937 (seed_);  // bfct-bench patch: was std::random_device
+@@ -81 +95,2 @@
++            // bfct-bench patch: calloc, so that save() does not write uninitialised bytes.
++            linklist[i] = (char *) calloc(maxLayer + 1, sizeLinkList);
+@@ -91 +106 @@
++    explicit RangeHNSW(const std::string& index_path, uint32_t seed = kDefaultSeed): space(1), seed_(seed) {
+@@ -311,2 +326 @@
++        eng = std::mt19937(seed_);  // bfct-bench patch: was std::random_device
+@@ -386 +400 @@
++        linklist[eleCount] = (char *) calloc(maxLayer + 1, sizeLinkList);  // bfct-bench patch: was malloc
+@@ -412,2 +426 @@
++        eng = std::mt19937 (seed_);  // bfct-bench patch: was std::random_device
+@@ -448,0 +462 @@
++    uint32_t seed_ = kDefaultSeed;  // bfct-bench patch

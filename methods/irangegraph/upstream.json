@@ -1,0 +1,11 @@
+{
+  "url": "https://github.com/YuexuanXu7/iRangeGraph",
+  "commit": "3cfa10b7bafe683f6ae51f8796a965bd71041799",
+  "tree": "678c99b7b66882261ccbd6d59ab8d1fbc22533ec",
+  "patched_tree": "019cf55ea0a858c8152d89c9bbcf4f860692fa79",
+  "license": "Apache-2.0",
+  "patches": [
+    "patches/0001-seeded-entry-points.patch",
+    "patches/0002-metric-space.patch"
+  ]
+}

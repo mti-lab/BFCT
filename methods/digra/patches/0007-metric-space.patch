@@ -1,0 +1,38 @@
+Take the metric of the distance space as an argument.
+
+RangeHNSW holds an L2Space, set in its constructors and when it loads an index,
+so the index can only be L2. Both constructors get an argument inner_product
+(default false) that makes hnswlib's InnerProductSpace instead; the file does
+not record the metric. Every distance goes through the space's function and
+the tree and graph code only compares distances, so nothing else depends on the
+metric. With the default, the distances are those of the L2 index.
+
+edit TreeHNSW.hpp
+@@ -3,0 +4 @@
++#include <memory>
+@@ -56 +57,2 @@
++            uint32_t seed = kDefaultSeed,
++            bool inner_product = false  // bfct-bench patch: the metric
+@@ -58 +60 @@
++            M(m),ef_construction(ef_con), space(make_space(d, inner_product)), inner_product_(inner_product), dim(d), linklist(maxEleNum), searchLayer(maxEleNum), eleCount(eleNum), maxNum(maxEleNum), seed_(seed){
+@@ -69,3 +71,3 @@
++        data_size_ = space->get_data_size();
++        fstdistfunc_ = space->get_dist_func();
++        dist_func_param_ = space->get_dist_func_param();
+@@ -88,2 +89,0 @@
+@@ -109 +109,2 @@
++                       size_t vector_count = 0, int vector_dim = 0, bool inner_product = false): space(make_space(1, inner_product)),
++                       inner_product_(inner_product), seed_(seed) {
+@@ -248,4 +249,4 @@
++        space = make_space(dim, inner_product_);
++        data_size_ = space->get_data_size();
++        fstdistfunc_ = space->get_dist_func();
++        dist_func_param_ = space->get_dist_func_param();
+@@ -648 +649,7 @@
++    // bfct-bench patch: the space of the metric; upstream fixed L2Space.
++    static std::unique_ptr<hnswlib::SpaceInterface<float>> make_space(size_t dim, bool inner_product) {
++        if (inner_product) return std::make_unique<hnswlib::InnerProductSpace>(dim);
++        return std::make_unique<hnswlib::L2Space>(dim);
++    }
++    std::unique_ptr<hnswlib::SpaceInterface<float>> space;
++    bool inner_product_ = false;

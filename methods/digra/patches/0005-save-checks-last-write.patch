@@ -1,0 +1,18 @@
+Check the last write of save().
+
+save() (patch 0001) checks its stream before the file is closed, so the rest
+of the buffer is written by the destructor's close, whose failure (a full
+disk) is never seen: save() returns, and the file is short. The benchmark
+then records it as a saved index.
+
+With this patch, save() closes the file before checking the stream, and
+throws std::runtime_error when any write, the last one included, failed. The
+bytes written are unchanged.
+
+edit TreeHNSW.hpp
+@@ -186 +186,5 @@
++        // bfct-bench patch: close the file before the check. close() writes
++        // the rest of the buffer, and a failed write (a full disk) sets
++        // failbit; the destructor's close would drop that failure.
++        out.close();
++        if (!out) {
